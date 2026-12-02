@@ -28,7 +28,9 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # each run gets a copy of the jar in a directory of its own, removed after it, while the analyzers stay here. qlty
   # runs it with an empty PATH and no TMPDIR, and a sandbox may have no /tmp. Java takes its home from the password
   # database, not HOME, and SonarLint keeps its storage there: HOME it is, which a sandbox can write. Its classes need
-  # Java 22 or later.
+  # Java 22 or later. qlty passes no locale either, and the JVM takes the encoding of file names from the locale alone
+  # (-Dsun.jnu.encoding does not change it): without a UTF-8 one it cannot map a name that is not ASCII, so radarlint
+  # stops on it. C.UTF-8 is glibc's own, which needs no locale archive.
   installPhase = ''
     runHook preInstall
     mkdir -p ${share} $out/bin
@@ -41,7 +43,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     trap '${coreutils}/bin/rm -rf -- "$dir"' EXIT
     ${coreutils}/bin/cp --reflink=auto ${share}/radarlint.jar "$dir/" &&
       ${coreutils}/bin/ln -s ${share}/plugins "$dir/plugins" || exit 2
-    ${lib.getExe' jdk25_headless "java"} -Duser.home="$HOME" -jar "$dir/radarlint.jar" "$@"
+    LC_ALL=C.UTF-8 ${lib.getExe' jdk25_headless "java"} -Duser.home="$HOME" -jar "$dir/radarlint.jar" "$@"
     EOF
     chmod +x $out/bin/radarlint
     runHook postInstall
