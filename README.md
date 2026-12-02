@@ -741,6 +741,10 @@ line stays for the next run. A crash between the commit and the cut resumes at t
 cursor; one after the cut is recognised by the digest of the imported bytes. Lines
 that are not version 1 hits go to `hit_rejects` with a warning. Batches an earlier
 collector renamed to `<log>.pending-<id>` are imported once and removed.
+Writers from assay versions before this lock (a repo whose `devenv.lock` pins an
+older assay) still append unlocked: their long lines can interleave and land in
+`hit_rejects`, and a line they append while the collector cuts the log can be
+lost. Move such repos to a current assay with `devenv update assay`.
 `ASSAY_RULES` optionally names the machine's rule list for the inactive-check table.
 The module supplies both paths to the service.
 

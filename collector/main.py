@@ -29,6 +29,8 @@ def main():
     parser.add_argument("--db", required=True, type=Path)
     args = parser.parse_args()
     root = Path(os.environ.get("ASSAY_COLLECT_ROOT", "~/git")).expanduser().resolve()
+    if "ASSAY_COLLECT_OWNERS" not in os.environ:
+        raise ValueError("ASSAY_COLLECT_OWNERS must be a JSON list of owner names (it is unset)")
     owners = json.loads(os.environ["ASSAY_COLLECT_OWNERS"])
     if not isinstance(owners, list) or not all(isinstance(n, str) and re.fullmatch(r"[\w.-]+", n)
                                                 and n not in (".", "..") for n in owners):

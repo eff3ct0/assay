@@ -30,6 +30,9 @@ latest comment:
 
 ## Remaining steps
 
-1. Implement the above, with tests in `test/collect.bats`.
-2. Run the collect/hits suites, shellcheck, `nix flake check`.
-3. Critic, fixes, one recheck; PR "Closes https://github.com/eff3ct0/assay/issues/16".
+1. Done in 6bd5978: the decisions above, with tests in `test/collect.bats`; the suites, `devenv test` and
+   `nix flake check` pass.
+2. First critic: four passes, findings A-E fixed in the next commit (stronger concurrency test, documented limit of
+   unlocked writers, collect's Python needs in AGENTS.md, an unset `ASSAY_COLLECT_OWNERS` message, AGENTS.md's
+   opening paragraph).
+3. One recheck of those findings; remove this file; PR "Closes https://github.com/eff3ct0/assay/issues/16".

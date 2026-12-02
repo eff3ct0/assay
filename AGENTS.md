@@ -4,17 +4,18 @@ A repo's named checks, run the same way from pre-commit, `devenv test` and an ag
 and global git hooks: a bash CLI, with jq, awk and yq (`assay.sh`: `assay check`, `assay preset`, the built-in checks
 that are its own code as `assay builtin <check>`, `assay findings` over qlty, `assay new-code`, `assay rule new`, which
 scaffolds an ast-grep rule, and the machine-level `assay guard` and `assay git-hook`, which read a rule list and match
-command rules with ast-grep), each language's preset, every version of it (`preset/<language>/<version>/`, which
-`preset/README.md` explains), the devenv module repos import (`devenv/`, the built-in checks in `devenv/defaults.nix`),
-the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills agents load (`skills/`, today `assay-rule` and
-`assay-property`), and a Nix flake (`nix/`) with the CLI's package, the `findings` check's tools, qlty and radarlint,
-each pinned on purpose, the home-manager module that holds a machine's rule list and installs the skills
-(`nix/home-manager.nix`) and the check builder that tests a rule list (`nix/rules-check.nix`, running
-`nix/rules-check.sh`). `README.md` says how a repo and a machine use it, `docs/adoption.md` how an existing repo adopts
-it, and `GLOSSARY.md` holds the vocabulary. assay adopts itself: its `devenv.yaml` imports its own module by path
-(`imports: [ ./devenv ]`), so each change is checked by the version it ships, and it carries bash's preset
-(`.shellcheckrc`, `.assay-preset.json`). Each change implements one of this repo's GitHub issues: read it, and the
-specifications it links, before changing behaviour.
+command rules with ast-grep, and `assay collect`, the nightly collector, in Python under `collector/`, which fills the
+SQLite database of `schema/collect.sql` that `dashboard.json`, a Grafana dashboard, charts), each language's preset,
+every version of it (`preset/<language>/<version>/`, which `preset/README.md` explains), the devenv module repos import
+(`devenv/`, the built-in checks in `devenv/defaults.nix`), the opt-in rule packs of ast-grep rules (`packs/`, none yet),
+the skills agents load (`skills/`, today `assay-rule` and `assay-property`), and a Nix flake (`nix/`) with the CLI's
+package, the `findings` check's tools, qlty and radarlint, each pinned on purpose, the home-manager module that holds a
+machine's rule list and installs the skills (`nix/home-manager.nix`) and the check builder that tests a rule list
+(`nix/rules-check.nix`, running `nix/rules-check.sh`). `README.md` says how a repo and a machine use it,
+`docs/adoption.md` how an existing repo adopts it, and `GLOSSARY.md` holds the vocabulary. assay adopts itself: its
+`devenv.yaml` imports its own module by path (`imports: [ ./devenv ]`), so each change is checked by the version it
+ships, and it carries bash's preset (`.shellcheckrc`, `.assay-preset.json`). Each change implements one of this repo's
+GitHub issues: read it, and the specifications it links, before changing behaviour.
 
 ## Related repos
 
@@ -55,8 +56,9 @@ specifications it links, before changing behaviour.
   outside it (plain `assay check`, or `nix run . -- check` here), which re-executes itself through `devenv shell`
   from the repo root.
 - From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH (and
-  diff-cover for a check with `coverage`, ast-grep and yq for the `ast-grep` check and `assay rule new`). The file has the shape `devenv/module.nix` writes; `test/helpers.bash`
-  builds one by hand.
+  diff-cover for a check with `coverage`, ast-grep and yq for the `ast-grep` check and `assay rule new`, python3 with
+  jsonschema, sqlite3 and flock for `assay collect`). The file has the shape `devenv/module.nix` writes;
+  `test/helpers.bash` builds one by hand.
 - One built-in check alone: `assay builtin <check>` (its `exec`); a change's new code as JSON: `assay new-code`; the
   analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`; an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.

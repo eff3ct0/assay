@@ -102,25 +102,25 @@ SH
 
 @test "concurrent writers append long lines whole, and collect moves them all and empties the log" {
 	fixture
+	# One check named 1000 times: each run's line lists the names as given, about 200 KB, far past what a single
+	# write keeps whole, so unlocked writers interleave.
+	printf -v name 'x%.0s' {1..200}
+	check "$name" false
 	names=()
-	printf -v long 'x%.0s' {1..150}
-	for i in {1..40}; do
-		names+=("check-$i-$long")
-		check "${names[-1]}" false
-	done
+	for _ in {1..1000}; do names+=("$name"); done
 	pids=()
-	for _ in {1..16}; do
+	for _ in {1..32}; do
 		"$assay" check "${names[@]}" >/dev/null 2>&1 &
 		pids+=($!)
 	done
 	for pid in "${pids[@]}"; do wait "$pid" || true; done
 	size=$(wc -c <"$ASSAY_HITS_LOG")
-	[ "$size" -gt $((16 * 12000)) ]
-	actual=$(jq -s 'map(select(.source == "check" and (.failed | length) == 40)) | length' "$ASSAY_HITS_LOG")
-	[ "$actual" -eq 16 ]
+	[ "$size" -gt $((32 * 200000)) ]
+	actual=$(jq -s 'map(select(.source == "check" and (.only | length) == 1000)) | length' "$ASSAY_HITS_LOG")
+	[ "$actual" -eq 32 ]
 	collect
 	actual=$(sql 'select count(*),(select count(*) from hit_rejects),(select count(*) from hit_cursors) from hits')
-	[ "$actual" = '16|0|0' ]
+	[ "$actual" = '32|0|0' ]
 	[ ! -s "$ASSAY_HITS_LOG" ]
 }
 
