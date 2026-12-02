@@ -48,6 +48,15 @@ The module builds the CLI with the repo's own nixpkgs and puts it on the PATH, a
 over what is staged, and `devenv test` runs every pre-commit hook over all files, then every check. `devenv.lock` pins
 assay; `devenv update assay` moves it.
 
+### Python templates without a manifest
+
+A template that already sets `languages.python.uv.sync.enable = true` can also set
+`assay.python.uv.syncIfManifest = true`. On each run, devenv skips its `devenv:python:uv` task if
+`languages.python.directory` (the project root by default) has no `pyproject.toml`. Once the file exists, the
+normal task runs with the repo's sync settings and reports errors as usual. This uses the task's `status` option
+in devenv 2.4.0; it requires a devenv version that provides that task and option. The switch defaults to `false`
+and does not enable Python, uv, synchronization or a venv.
+
 ### `assay.checks.<name>`
 
 - `exec`: a shell command (bash) run from the repo root inside the devenv. A non-zero exit fails the check.
@@ -87,6 +96,20 @@ declares `coverage`.
 - Lowering `assay.coverage.newCode` is a loosening: evaluation fails until `assay.coverage.reason` says why. Raising it
   is free.
 - Whole-tree coverage is a metric, never a check.
+
+## `assay measure`
+
+Run `devenv shell -- assay measure` from the repo root or a directory extracted with `git archive`. No base
+revision is needed. The command runs the enabled whole-tree checks, including slow checks, and emits one JSON
+document on stdout conforming to [`schema/measure.json`](schema/measure.json). Check failures appear in `failed`;
+they do not change the exit code. Unavailable metrics, including a failed test's coverage, are `null`. A measured
+zero remains zero. Exit `2` means the command could not run, for example in a repo that has not adopted assay.
+The command does not append to the hits log. The Nix package (`nix build .#assay`) installs the same schema under
+`share/assay/schema/measure.json` in its output.
+
+Snapshot checks exclude `commit-trailers`, `findings`, `suppressions`, `mutation`, diff-cover and advisory checks.
+Name advisory checks `advisory`, `advisories`, `*-advisory`, `*-advisories`, or `osv-scanner` (optionally with a
+suffix such as `osv-scanner-python`), so that they are kept out of measurements.
 
 ## `assay check`
 
@@ -549,18 +572,19 @@ security boundary: matching command text can be evaded (`bash -c`, variables), a
 
 ### Rules
 
-| Field         | What it holds                                                                                         |
-| ------------- | ----------------------------------------------------------------------------------------------------- |
-| `name`        | The rule's stable id, which the hits log records. `[A-Za-z0-9][A-Za-z0-9._-]*`, unique.               |
-| `on`          | `command`, `path`, `commit-msg`, `pre-push` or `stop`: what the rule judges, and which entrypoint.    |
-| `match`       | What breaks the rule, by `on` (below).                                                                |
-| `message`     | One line: what is wrong and what to do instead.                                                       |
-| `note`        | Why, Fix, Not a fix, and the closing line (default empty).                                            |
-| `who`         | `agents` (the default): the rule runs only when `ASSAY_AGENT` is non-empty. `everyone`: always.       |
-| `cwd`         | A `command` rule only: a glob or `main-checkout`; the rule runs only when the event's cwd matches it. |
-| `fileContent` | A `command` rule only: a regex over the file the match binds to `$FILE` (below).                      |
-| `deny`        | Examples the rule must deny, at least one: the corrected command, path, message, push or state.       |
-| `allow`       | Examples the rule must let through, at least one: its fix, plus a near miss.                          |
+| Field           | What it holds                                                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`          | The rule's stable id, which the hits log records. `[A-Za-z0-9][A-Za-z0-9._-]*`, unique.                                                              |
+| `on`            | `command`, `path`, `commit-msg`, `pre-push` or `stop`: what the rule judges, and which entrypoint.                                                   |
+| `match`         | What breaks the rule, by `on` (below).                                                                                                               |
+| `message`       | One line: what is wrong and what to do instead.                                                                                                      |
+| `note`          | Why, Fix, Not a fix, and the closing line (default empty).                                                                                           |
+| `who`           | `agents` (the default): the rule runs only when `ASSAY_AGENT` is non-empty. `everyone`: always.                                                      |
+| `workspaceRoot` | Optional absolute directory for a `main-checkout` path match or command `cwd`. The physical checkout root must equal this directory or be inside it. |
+| `cwd`           | A `command` rule only: a glob or `main-checkout`; the rule runs only when the event's cwd matches it.                                                |
+| `fileContent`   | A `command` rule only: a regex over the file the match binds to `$FILE` (below).                                                                     |
+| `deny`          | Examples the rule must deny, at least one: the corrected command, path, message, push or state.                                                      |
+| `allow`         | Examples the rule must let through, at least one: its fix, plus a near miss.                                                                         |
 
 By `on`:
 
@@ -666,7 +690,11 @@ and is in no repository:
   from it, and `stop` examples run in it;
 - `local/`: a repo with one commit and no remote, where a `stop` example with `remote = false` runs.
 
-So a `main-checkout` path rule takes `repo/README.md` as a `deny` example and `worktree/README.md` as an `allow` one.
+For rules with `workspaceRoot`, the harness substitutes its own `workspace/` for the configured root. Use
+`workspace/repo` for the main checkout, `alias` for a symlink to it, `workspace/worktree` for its linked worktree,
+and `outside` and `workspace-other` for unrelated main checkouts.
+
+For an unscoped rule, a `main-checkout` path rule takes `repo/README.md` as a `deny` example and `worktree/README.md` as an `allow` one.
 
 ## The hits log
 
