@@ -582,6 +582,14 @@ lean_statements() {
 	rm -f -- "$text.all"
 }
 
+# base_has_lean <base>: the base's tree has a module under lean/. Asks git alone, so that a repo without Lean needs
+# no other tool for the report.
+base_has_lean() {
+	local files
+	files=$(git ls-tree -r --name-only "$1" -- lean/) || die "cannot read the tree of $1"
+	[[ $'\n'$files$'\n' == *.lean$'\n'* ]]
+}
+
 # statements_changed <base> <file>: the theorems under lean/ whose statement the change edits or removes, one per
 # line, in name order, into <file>. None when the base has no lean/ module.
 statements_changed() {
@@ -605,7 +613,7 @@ cmd_new_code() {
 	tmp_file diff
 	tmp_file statements
 	change_diff "$base_sha" >"$diff"
-	statements_changed "$base_sha" "$statements"
+	if base_has_lean "$base_sha"; then statements_changed "$base_sha" "$statements"; fi
 	new_code_json "$diff" | jq -S --rawfile s "$statements" \
 		'($s | split("\n") | .[:-1]) as $s | if $s == [] then . else . + {statements_changed: $s} end'
 	finish 0
@@ -2655,7 +2663,7 @@ print_head() {
 }
 
 run_checks() {
-	local logdir=$gitdir/assay n log rc t0 now secs start i shown what lowered default note report changed
+	local logdir=$gitdir/assay n log rc t0 now secs start i shown what lowered default note report changed line
 	local covdir=$gitdir/assay/coverage.tmp
 	local -a skipped=()
 	# why: what a failing check's lines say in parentheses; detail: the file its failure section shows instead of its
@@ -2704,9 +2712,11 @@ run_checks() {
 		echo "  skipped: $n (no ${c_requires[$n]})"
 	done
 	presets_behind
-	tmp_file changed
-	statements_changed "$base_sha" "$changed"
-	sed 's/^/  statement changed: /' "$changed"
+	if base_has_lean "$base_sha"; then
+		tmp_file changed
+		statements_changed "$base_sha" "$changed"
+		while IFS= read -r line; do echo "  statement changed: $line"; done <"$changed"
+	fi
 
 	now_us
 	start=$now
