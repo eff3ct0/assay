@@ -13,6 +13,7 @@ args@{
 }:
 let
   javascript = config.languages.javascript or { enable = false; };
+  lean4 = config.languages.lean4 or { enable = false; };
 
   # languages.javascript.directory (absolute, or relative to the devenv root, which is the repo root), relative to
   # the repo root: "" at the root.
@@ -80,6 +81,21 @@ in
     packages =
       lib.optional (lib.meta.availableOn pkgs.stdenv.hostPlatform qlty) qlty
       ++ lib.optional radarlintNeeded radarlint;
+  };
+  # The repo's Lean proofs, a Lake package in lean/: lake build --wfail, lake check's axiom audit, the conformance
+  # vectors and the links between each proof and the files it abstracts. On with languages.lean4.enable, for a repo
+  # whose code is Lean; a repo of another language turns it on in its devenv.nix (assay.checks.lean.enable = true),
+  # without declaring Lean as one of its languages. It brings the language's package when that is on, nixpkgs' lean4
+  # (Lake included) otherwise, and bubblewrap, the sandbox lake check runs the package in.
+  lean = {
+    exec = "assay builtin lean";
+    fast = false;
+    inherit (lean4) enable;
+    requires = "lean/lakefile.*";
+    packages = [
+      (if lean4.enable then lean4.package else pkgs.lean4)
+      pkgs.bubblewrap
+    ];
   };
   gitleaks = {
     exec = "assay builtin gitleaks";

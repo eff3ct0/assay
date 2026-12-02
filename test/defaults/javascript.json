@@ -70,6 +70,13 @@
       "enable": false,
       "requires": "tla/*.cfg",
       "coverage": null
+    },
+    "lean": {
+      "exec": "assay builtin lean",
+      "fast": false,
+      "enable": false,
+      "requires": "lean/lakefile.*",
+      "coverage": null
     }
   },
   "loosenings": [],

@@ -16,6 +16,10 @@
     (callPackage ./nix/radarlint.nix { })
     # And TLC, which it brings only to repos that turn the tla check on: assay has no model of its own.
     tlaplus18
+    # And Lean with bubblewrap, which it brings only to repos that turn the lean check on: test/lean.bats runs the
+    # check over the fixture test/fixtures/lean/.
+    lean4
+    bubblewrap
     yq-go
   ];
 }
