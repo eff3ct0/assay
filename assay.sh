@@ -592,8 +592,8 @@ statements_changed() {
 	lean_statements "$1" >"$before" || die "cannot read the theorems of $1"
 	[ -s "$before" ] || return 0
 	lean_statements "" >"$after" || die "cannot read the theorems of the working tree"
-	LC_ALL=C awk -F '\t' 'NR == FNR { now[$1] = $2; seen[$1] = 1; next } !($1 in seen) || now[$1] != $2 { print $1 }' \
-		"$after" "$before" >"$2" || die "cannot compare the theorems"
+	LC_ALL=C awk -F '\t' -v after="$after" 'FILENAME == after { now[$1] = $2; seen[$1] = 1; next }
+		!($1 in seen) || now[$1] != $2 { print $1 }' "$after" "$before" >"$2" || die "cannot compare the theorems"
 	LC_ALL=C sort -u -o "$2" "$2" || die "cannot sort $2"
 }
 

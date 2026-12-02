@@ -54,9 +54,9 @@ The issue's body is the spec (`gh issue view 33 --repo eff3ct0/assay`).
 ## Remaining steps
 
 - [x] `assay builtin lean`, the statements report, the module's `lean` check, the fixture `test/fixtures/lean/`.
-- [ ] `test/lean.bats` green with the real Lean (devenv); `test/devenv/lean.bats`; `--list` expectations
+- [x] `test/lean.bats` green with the real Lean (devenv); `test/devenv/lean.bats`; `--list` expectations
       (`test/builtin.bats`, `test/devenv/module.bats`); `test/skills.bats`.
-- [ ] Docs: README (properties section, built-in checks, `assay builtin`), GLOSSARY (Reference, Conformance vectors),
+- [x] Docs: README (properties section, built-in checks, `assay builtin`), GLOSSARY (Reference, Conformance vectors),
       AGENTS.md (Related repos, Test), the skill.
-- [ ] CI workflow: the AppArmor sysctl.
+- [x] CI workflow: the AppArmor sysctl.
 - [ ] `devenv test`, `nix flake check`; critic; recheck; PR.
