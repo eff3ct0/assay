@@ -59,4 +59,8 @@ The issue's body is the spec (`gh issue view 33 --repo eff3ct0/assay`).
 - [x] Docs: README (properties section, built-in checks, `assay builtin`), GLOSSARY (Reference, Conformance vectors),
       AGENTS.md (Related repos, Test), the skill.
 - [x] CI workflow: the AppArmor sysctl.
-- [ ] `devenv test`, `nix flake check`; critic; recheck; PR.
+- [x] `devenv test`, `nix flake check`; critic; recheck; PR (#51).
+- [ ] Open decision for p3rkins, from the recheck (the statements parser): a statement line that starts with `|`
+      (a multi-line `match`, Mathlib's `|a|`) now ends the statement, so a change after it goes unreported; and the
+      `end` of a `mutual … end` block closes the enclosing namespace in the parser, so a theorem after it can collide
+      with a root theorem of the same name. Remove this file once p3rkins decides.
