@@ -731,12 +731,16 @@ temporary archives, sequentially, allowing 30 minutes per repository. Inspect
 `snapshots.error` for failed measurements. An archive does not contain `.git`,
 submodule contents or smudged LFS objects. The collector never backfills.
 
-`ASSAY_HITS_LOG` selects the JSONL spool; one collector/database consumes a spool.
-Writers append without consulting the collector. SQLite commits imported rows and
-its byte offset together; a trailing partial line waits for the next run. Keep
-the log append-only: it grows indefinitely, even after import, so an older
-writer with an open descriptor can finish safely. Do not rotate or truncate it.
-To retire it, stop all writers, finish importing it, then configure a new path.
+`ASSAY_HITS_LOG` selects the hits log; one collector/database consumes a log.
+Writers open the log for append and hold `flock` on it while writing a line, so
+lines never interleave, however long. The collector stores every complete line
+(`hits.repo` is `<owner>/<repo>` for a collected main checkout, NULL otherwise),
+commits the rows with a cursor, then takes the same lock and cuts the imported
+bytes from the log in place: the database is the durable copy. A trailing partial
+line stays for the next run. A crash between the commit and the cut resumes at the
+cursor; one after the cut is recognised by the digest of the imported bytes. Lines
+that are not version 1 hits go to `hit_rejects` with a warning. Batches an earlier
+collector renamed to `<log>.pending-<id>` are imported once and removed.
 `ASSAY_RULES` optionally names the machine's rule list for the inactive-check table.
 The module supplies both paths to the service.
 

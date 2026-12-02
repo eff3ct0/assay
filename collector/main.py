@@ -37,9 +37,11 @@ def main():
     measure_schema = json.loads((schema / "measure.json").read_bytes())
     repos = {}
     errors = False
-    with Path(str(args.db) + ".lock").open("a") as lock, sqlite3.connect(args.db) as db:
+    with Path(str(args.db) + ".lock").open("a") as lock, sqlite3.connect(args.db, timeout=60) as db:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db.executescript((schema / "collect.sql").read_text())
+        if "digest" not in [c[1] for c in db.execute("PRAGMA table_info(hit_cursors)")]:
+            db.execute("ALTER TABLE hit_cursors ADD COLUMN digest TEXT")
         if os.environ.get("ASSAY_RULES"):
             rules = json.loads(Path(os.environ["ASSAY_RULES"]).read_bytes())["rules"]
             with db:
@@ -53,7 +55,10 @@ def main():
                 print(f"assay: {repo}: {err}", file=sys.stderr)
                 errors = True
         if os.environ.get("ASSAY_HITS_LOG"):
-            import_hits(db, Path(os.environ["ASSAY_HITS_LOG"]), repos)
+            rejected = import_hits(db, Path(os.environ["ASSAY_HITS_LOG"]), repos)
+            if rejected:
+                print(f"assay: {rejected} hits log line(s) are not version 1 hits: kept in hit_rejects",
+                      file=sys.stderr)
     return int(errors)
 
 

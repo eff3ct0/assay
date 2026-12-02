@@ -7,7 +7,7 @@
 # shellcheck disable=SC2310
 set -euo pipefail
 
-# The package sets assay_tools (git, jq, gawk, coreutils, ast-grep, yq) on the line before this script. assay's own
+# The package sets assay_tools (git, jq, gawk, coreutils, flock, ast-grep, yq) on the line before this script. assay's own
 # commands find them first; each check runs with the PATH assay was called with, so it sees the devenv's tools, not
 # assay's.
 caller_path=$PATH
@@ -133,7 +133,12 @@ log_hit() {
       {v: 1, time: (now | todate), source: $source, repo: ($repo | text_or_null), agent: ($agent | text_or_null)}
       + ('"$filter"')') &&
 			mkdir -p "$(dirname "$ASSAY_HITS_LOG")" &&
-			printf '%s\n' "$line" >>"$ASSAY_HITS_LOG"
+			# The line is written holding flock on the log itself: lines never interleave however long, and
+			# `assay collect` takes the same lock to cut what it imported. Without flock, an unlocked append.
+			{
+				if command -v flock >/dev/null; then flock -x -w 10 8; fi &&
+					printf '%s\n' "$line" >&8
+			} 8>>"$ASSAY_HITS_LOG"
 	} 2>/dev/null || true
 }
 

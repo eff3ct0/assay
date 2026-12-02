@@ -3,6 +3,7 @@
   writeShellApplication,
   ast-grep,
   coreutils,
+  flock,
   gawk,
   git,
   jq,
@@ -15,13 +16,15 @@ writeShellApplication {
   name = "assay";
   # No runtimeInputs: they would come first on the PATH of every check too. The script puts these first on its own
   # PATH and runs each check with the PATH it was called with. ast-grep matches the guard's command rules and runs
-  # the ast-grep check; yq reads sgconfig.yml for that check and for `assay rule new`. assay_presets is where
+  # the ast-grep check; yq reads sgconfig.yml for that check and for `assay rule new`; flock serialises the hits log's
+  # writers with `assay collect`, and util-linux's ionice lowers the collector's IO priority. assay_presets is where
   # `assay preset` finds every version of each language's preset.
   text = ''
     assay_tools=${
       lib.makeBinPath [
         ast-grep
         coreutils
+        flock
         gawk
         git
         jq

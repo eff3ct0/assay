@@ -33,8 +33,9 @@ specifications it links, before changing behaviour.
     creates, the layout it writes). The snapshot metrics command `assay measure` uses the same check configuration
     and the devenv's analyzer tools (qlty, jscpd and scc; xmlstarlet reads Cobertura coverage);
   - Grafana readers, through `schema/collect.sql` and `dashboard.json` (SQLite datasource); the machine-level
-    `assay collect` reads Grove checkouts and the append-only hits log. Home Manager configures its nightly user
-    timer with `programs.assay.collect.{database,root,owners}`;
+    `assay collect` reads Grove checkouts and moves the hits log's lines into the database, cutting them from the log
+    under the `flock` its writers hold. Home Manager configures its nightly user timer with
+    `programs.assay.collect.{database,root,owners}`;
   - snapshot metrics consumers, through the JSON and exit codes of `assay measure` and its versioned contract,
     `schema/measure.json` (installed as `share/assay/schema/measure.json` in the Nix package);
   - home-manager configurations, through the package, `homeManagerModules.default` and `lib.rulesCheck`. They rely on
@@ -60,7 +61,7 @@ specifications it links, before changing behaviour.
   analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`; an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.
 - Collection: `assay collect --db FILE` runs outside devenv. See [nightly collection](README.md#nightly-collection)
-  for owner selection, spool retention and datasource setup.
+  for owner selection, the hits log's retention and datasource setup.
 - Snapshot metrics: `devenv shell -- assay measure` in an adopted repo or a directory extracted with `git archive`.
   It needs no base; see [the JSON contract and exit codes](README.md#assay-measure).
 - The guard and the git hooks, from anywhere: `echo '<hook event>' | assay guard --rules <file>` and

@@ -1,3 +1,4 @@
+bats_require_minimum_version 1.5.0
 # shellcheck source=test/helpers.bash
 source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
@@ -99,61 +100,83 @@ SH
 	[ "$actual" = 2 ]
 }
 
-@test "hits from an already-open writer arrive once, without waiting for a spool lock" {
+@test "concurrent writers append long lines whole, and collect moves them all and empties the log" {
 	fixture
-	export ASSAY_AGENT=sample
-	# Compatibility run can supply the actual packaged pre-collector and current writers.
-	old=${ASSAY_TEST_OLD_WRITER:-$assay}
-	new=${ASSAY_TEST_NEW_WRITER:-$assay}
-	# Pause the old writer inside printf, after Bash has opened its append descriptor.
-	cat >"$T/pause" <<'SH'
-printf() {
-	if [[ $1 = '%s\n' && ${2:-} = *'"source":"check"'* ]]; then
-		echo ready >"$T/entered"
-		read -r _ <"$T/resume"
-	fi
-	builtin printf "$@"
-}
-SH
-	mkfifo "$T/entered" "$T/resume"
-	export T
-	BASH_ENV=$T/pause timeout 20 "$old" check --base HEAD 3>&- &
-	writer=$!
-	read -r _ <"$T/entered"
+	names=()
+	printf -v long 'x%.0s' {1..150}
+	for i in {1..40}; do
+		names+=("check-$i-$long")
+		check "${names[-1]}" false
+	done
+	pids=()
+	for _ in {1..16}; do
+		"$assay" check "${names[@]}" >/dev/null 2>&1 &
+		pids+=($!)
+	done
+	for pid in "${pids[@]}"; do wait "$pid" || true; done
+	size=$(wc -c <"$ASSAY_HITS_LOG")
+	[ "$size" -gt $((16 * 12000)) ]
+	actual=$(jq -s 'map(select(.source == "check" and (.failed | length) == 40)) | length' "$ASSAY_HITS_LOG")
+	[ "$actual" -eq 16 ]
 	collect
-	echo continue >"$T/resume"
-	wait "$writer"
-	(
-		flock -x 9
-		timeout 5 "$new" check --base HEAD
-	) 9>>"$ASSAY_HITS_LOG.lock"
-	collect
-	collect
-	actual=$(sql 'select count(*) from hits')
-	[ "$actual" = 2 ]
+	actual=$(sql 'select count(*),(select count(*) from hit_rejects),(select count(*) from hit_cursors) from hits')
+	[ "$actual" = '16|0|0' ]
+	[ ! -s "$ASSAY_HITS_LOG" ]
 }
 
-@test "hits cursor waits for newline and commits atomically with imported rows" {
+@test "a line appended through a descriptor opened before the cut arrives once" {
+	fixture
+	"$assay" check --base HEAD
+	# An older, unlocked writer: its append descriptor is open across the collector's cut.
+	exec 7>>"$ASSAY_HITS_LOG"
+	collect
+	[ ! -s "$ASSAY_HITS_LOG" ]
+	sql 'select event from hits' >&7
+	exec 7>&-
+	collect
+	collect
+	actual=$(sql "select count(*),count(distinct event),min(repo) from hits")
+	[ "$actual" = '2|1|one/example' ]
+	[ ! -s "$ASSAY_HITS_LOG" ]
+}
+
+@test "the cursor waits for a newline, and an interrupted import or cut never loses or doubles a line" {
 	fixture
 	check bad false
-	run "$assay" check --base HEAD
+	check good true
+	run "$assay" check bad
 	[ "$status" -eq 1 ]
 	line=$(cat "$ASSAY_HITS_LOG")
 	printf '%s' "$line" >>"$ASSAY_HITS_LOG"
 	collect
 	actual=$(sql 'select count(*) from hits')
 	[ "$actual" = 1 ]
-	position=$(sql 'select position from hit_cursors')
+	# The partial line stays in the log, and nothing else.
+	actual=$(cat "$ASSAY_HITS_LOG")
+	[ "$actual" = "$line" ]
 	printf '\n' >>"$ASSAY_HITS_LOG"
-	# Abort after inserting the second hit, just before committing the new cursor.
+	# Abort before the rows and the cursor commit: nothing imported, nothing cut.
 	sqlite3 "$db" "create trigger fail before insert on hit_cursors begin select raise(abort,'interrupted'); end;"
 	run collect
 	[ "$status" -ne 0 ]
-	actual=$(sql 'select count(*),position from hits cross join hit_cursors')
-	[ "$actual" = "1|$position" ]
+	actual=$(sql 'select count(*) from hits')
+	[ "$actual" = 1 ]
+	actual=$(cat "$ASSAY_HITS_LOG")
+	[ "$actual" = "$line" ]
 	sqlite3 "$db" 'drop trigger fail'
+	# Abort after the cut, before the cursor is cleared: then new lines longer than the cut arrive.
+	sqlite3 "$db" "create trigger fail before delete on hit_cursors begin select raise(abort,'interrupted'); end;"
+	run collect
+	[ "$status" -ne 0 ]
+	[ ! -s "$ASSAY_HITS_LOG" ]
+	sqlite3 "$db" 'drop trigger fail'
+	"$assay" check good
+	"$assay" check good
 	collect
 	collect
+	actual=$(sql "select count(*),sum(event->>'exit'=0) from hits")
+	[ "$actual" = '4|2' ]
+	[ ! -s "$ASSAY_HITS_LOG" ]
 	chmod 555 "$T/data"
 	chmod 444 "$db"
 	actual=$(sql 'pragma journal_mode')
@@ -161,4 +184,39 @@ SH
 	actual=$(sql "select count(*) from failures where name='bad'")
 	[ "$actual" = 2 ]
 	chmod 755 "$T/data"
+}
+
+@test "an earlier collector's batches and cursor are honoured, and lines that are not hits are kept aside" {
+	fixture
+	hit() { jq -nc --arg repo "$1" --arg rule "$2" '{v: 1, time: "2026-01-01T00:00:00Z", source: "guard", repo: $repo, agent: null, rule: $rule}'; }
+	repo=$(pwd -P)
+	hit "$repo" pending >"$ASSAY_HITS_LOG.pending-aaa"
+	hit "$repo" receipted >"$ASSAY_HITS_LOG.pending-bbb"
+	{
+		hit "$repo" imported
+		hit "$T/elsewhere" outside
+		echo 'not json'
+		echo '{"v":2}'
+	} >"$ASSAY_HITS_LOG"
+	identity=$(stat -c '%d %i' "$ASSAY_HITS_LOG")
+	read -r device inode <<<"$identity"
+	first=$(head -n 1 "$ASSAY_HITS_LOG")
+	position=$((${#first} + 1))
+	# A database from an append-only collector, upgraded from a renaming one: bbb was imported, so was line 1.
+	sqlite3 "$db" "create table batches(id text primary key); insert into batches values('events.pending-bbb');
+		create table hit_cursors(path TEXT PRIMARY KEY, device INTEGER, inode INTEGER, position INTEGER NOT NULL);
+		insert into hit_cursors values('$ASSAY_HITS_LOG', $device, $inode, $position);"
+	run --separate-stderr collect
+	[ "$status" -eq 0 ]
+	[ "$stderr" = 'assay: 2 hits log line(s) are not version 1 hits: kept in hit_rejects' ]
+	actual=$(sql "select group_concat(coalesce(repo,'-')||':'||(event->>'rule'),' ') from (select * from hits order by event->>'rule')")
+	[ "$actual" = '-:outside one/example:pending' ]
+	actual=$(sql "select group_concat(line,' | ') from hit_rejects")
+	[ "$actual" = 'not json | {"v":2}' ]
+	[ ! -s "$ASSAY_HITS_LOG" ]
+	left=$(compgen -G "$ASSAY_HITS_LOG.pending-*" || true)
+	[ -z "$left" ]
+	collect
+	actual=$(sql 'select count(*) from hits')
+	[ "$actual" = 2 ]
 }

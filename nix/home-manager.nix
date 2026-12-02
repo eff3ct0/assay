@@ -321,14 +321,15 @@ in
           "ASSAY_COLLECT_OWNERS=${builtins.toJSON cfg.collect.owners}"
           "ASSAY_HITS_LOG=${config.home.sessionVariables.ASSAY_HITS_LOG}"
           "ASSAY_RULES=${cfg.rulesFile}"
-          "PATH=${
+          # The user's own devenv and nix measure the repos, as in their shell; the module's are the fallback.
+          "PATH=${config.home.profileDirectory}/bin:${
             lib.makeBinPath [
               pkgs.devenv
               pkgs.nix
               pkgs.bash
               pkgs.openssh
             ]
-          }:${config.home.profileDirectory}/bin"
+          }"
         ];
       };
     };
