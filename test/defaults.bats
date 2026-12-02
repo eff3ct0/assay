@@ -292,7 +292,7 @@ counters() {
   ' "$1"
 }
 
-@test "assay-bats counts a multi-line string's lines as its statement's first line, with the most hits of any" {
+@test "assay-bats gives each line of a multi-line string the most hits of the string and its statement's first line" {
 	needs_kcov
 	local_repo
 	mkdir -p test
@@ -324,8 +324,8 @@ SH
 	[ "$status" -eq 0 ]
 	run hits .git/assay/kcov/bats/cobertura.xml
 	echo "$output"
-	[ "$output" = "$(printf '%s\n' broken.sh:1:0 broken.sh:2:0 broken.sh:3:0 multi.sh:1:1 multi.sh:3:1 multi.sh:9:1 multi.sh:10:1 multi.sh:14:0)" ]
+	[ "$output" = "$(printf '%s\n' broken.sh:1:0 broken.sh:2:0 broken.sh:3:0 multi.sh:1:1 multi.sh:2:1 multi.sh:3:1 multi.sh:4:1 multi.sh:5:1 multi.sh:6:1 multi.sh:9:1 multi.sh:10:1 multi.sh:14:0 multi.sh:15:0 multi.sh:16:0)" ]
 	run counters .git/assay/kcov/bats/cobertura.xml
 	echo "$output"
-	[ "$output" = "$(printf '%s\n' 4/8 4/8 0.000 0.800)" ]
+	[ "$output" = "$(printf '%s\n' 8/14 8/14 0.000 0.727)" ]
 }

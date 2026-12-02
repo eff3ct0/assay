@@ -14,8 +14,9 @@ record it in the commit message and the PR.
   a command with arguments (`printf '%s⏎' x` → its first line). So no single line of the span can be kept as is.
 - Each line a multi-line literal spans (`SglQuoted`, a `Lit` inside double quotes or a heredoc, as `shfmt --to-json`
   places them) is grouped with the first line of its innermost statement; a heredoc's body and delimiter lines with
-  the line of its `<<` operator. Groups that share a line merge. In the report each group becomes its first listed
-  line, with the most hits any of its lines had; its other lines are dropped. Cobertura's counters (class, package,
+  the line of its `<<` operator. Groups that share a line merge. In the report each listed line of a group gets the
+  most hits any of them had; no line is dropped (after the first critic: dropping them hid an edit inside an untested
+  embedded program from coverage of new code). Cobertura's counters (class, package,
   root `lines-covered`, `lines-valid`, `line-rate`) are recomputed, since `assay measure` reads the root ones.
 - Out of scope, left as is: other multi-line commands with no multi-line string (`[[ a &&⏎ b ]]`, `x=$(⏎cmd⏎)`),
   whose first lines kcov also lists with 0 hits. Commands inside a multi-line `$( )` are traced at their own lines
@@ -28,5 +29,6 @@ record it in the commit message and the PR.
 
 1. Done: `devenv/bin/assay-bats`, jq and gawk in the `bats` check's packages, a test in `test/defaults.bats`, README
    and the script's header.
-2. Run `nix develop -c bats test/defaults.bats`, shellcheck, shfmt, then `devenv test`.
-3. Critic, recheck, PR.
+2. Done: tests, `devenv test`, first critic (F1 README wording, F2 dropped lines hid untested edits, F3 undocumented
+   `$( )` case: all three addressed by keeping the lines with the group's hits and the README's wording).
+3. Recheck of F1–F3 and the fix's diff, then remove this file and open the PR.

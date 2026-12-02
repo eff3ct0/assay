@@ -4,8 +4,8 @@
 # aside), executed or not, and nothing else: so a new script no test runs counts as uncovered, and diff-cover counts
 # no other language's lines. With no .bats file, the report still lists every script. <dir> is emptied first, since
 # kcov adds to what it finds there. kcov's standard error, which mixes bats'
-# own with the continuation lines of multi-line commands it traced, goes to <dir>/kcov.stderr. A multi-line string or
-# heredoc counts as one line of the report, the first of its statement's that kcov lists, since bash traces only one.
+# own with the continuation lines of multi-line commands it traced, goes to <dir>/kcov.stderr. Every line of a
+# multi-line string or heredoc that kcov lists gets the hits of its whole statement, since bash traces only one of them.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -77,8 +77,9 @@ kcov "${args[@]}" "$out" "$out/runner/bats" "${tests[@]}" 2>"$out/kcov.stderr" |
 # an assignment (a='1⏎2' traces as its second line), the first of a command with arguments (printf '1⏎2' as its
 # first), and never a heredoc's body. So the lines a string spans, as shfmt's syntax tree places them, form a group
 # with the first line of the statement that holds the string (a heredoc's body and delimiter, with its << operator's
-# line); groups that share a line merge. Each group stays in the report as its first listed line, with the most hits
-# any of its lines had, and the counters of what changed are recomputed. A script shfmt cannot parse keeps its lines.
+# line); groups that share a line merge. Each line of a group that kcov lists gets the most hits any of them had, so
+# an edit inside an embedded program counts as covered when a test runs its command and uncovered when none does; the
+# counters of what changed are recomputed. A script shfmt cannot parse keeps its lines.
 # shellcheck disable=SC2016 # jq's own $s, $t and $file
 groups_jq='
   def groups($s):
@@ -129,7 +130,6 @@ fold_awk='
       key[n] = f SUBSEP attr($0, "number"); hits[n] = attr($0, "hits") + 0; pkg[n] = p; cls[n] = c
       if (key[n] in parent) {
         r = find(key[n])
-        if (!(r in first)) first[r] = n
         if (hits[n] > most[r]) most[r] = hits[n]
       }
     }
@@ -141,7 +141,6 @@ fold_awk='
       h = hits[i]
       if (key[i] in parent) {
         r = find(key[i])
-        if (first[r] != i) { drop[i] = 1; continue }
         if (most[r] != h) { h = most[r]; newhits[i] = h }
       }
       tally(i, h, "after")
@@ -150,7 +149,7 @@ fold_awk='
   /<coverage / { $0 = counters($0, "root") }
   /<package / { $0 = counters($0, "package" p) }
   /<class / { $0 = counters($0, "class" c) }
-  /<line / { if (n in drop) next; if (n in newhits) $0 = set($0, "hits", newhits[n]) }
+  /<line / { if (n in newhits) $0 = set($0, "hits", newhits[n]) }
   { print }
 '
 report=$out/bats/cobertura.xml
