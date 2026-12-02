@@ -1,6 +1,6 @@
 # The conformance vectors of version_compare: every case lean/vectors/Version.jsonl holds, which the Lean reference
 # computed, replayed against the bash function.
-# shellcheck source=test/fixtures/lean/version.sh
+# shellcheck source-path=SCRIPTDIR/.. source=version.sh
 source "${BATS_TEST_DIRNAME:?}/../version.sh"
 
 @test "version_compare returns the reference's output for every vector" {

@@ -5,7 +5,8 @@ source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
 # The lean check through the real devenv: off by default, with no Lean in the devenv; turned on in a bash repo's
 # devenv.nix, which brings Lean and bubblewrap, over the fixture test/fixtures/lean/ on devenv's rolling nixpkgs (Lean
-# 4.35.0 or later, as assay's own devenv.lock pins it); and on the flake's nixpkgs, whose Lean is older.
+# 4.35.0 or later, as assay's own devenv.lock pins it); and on with the Lean language, on the flake's nixpkgs, whose
+# Lean is older.
 
 # rolling_nixpkgs: the repo's devenv on the nixpkgs assay's own devenv pins, cachix/devenv-nixpkgs/rolling.
 rolling_nixpkgs() {
@@ -60,14 +61,16 @@ rolling_nixpkgs() {
 	[[ $output == *"version_compare '0' '0': lt, the reference says eq"* ]]
 }
 
-@test "lean: on the flake's nixpkgs, whose Lean is older than 4.35.0, the check fails naming the version it found" {
+@test "lean: on with the Lean language, on the flake's nixpkgs, whose Lean is older than 4.35.0, the check fails naming the version it found" {
 	consumer
-	devenv_nix '{ assay.checks.lean.enable = true; }'
+	devenv_nix '{ languages.lean4.enable = true; }'
 	mkdir lean
 	printf '%s\n' 'name = "Proofs"' >lean/lakefile.toml
 	git add -A
 	git commit --quiet -m "lean on"
 	version=$(nix eval --raw "github:NixOS/nixpkgs/$NIXPKGS_REV#lean4.version")
+	run --separate-stderr devenv shell -- assay check --list
+	[[ $output == *$'\nlean\n'* ]]
 	run --separate-stderr devenv shell -- assay check lean
 	echo "$output"
 	[ "$status" -eq 1 ]
