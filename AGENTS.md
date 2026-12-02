@@ -25,7 +25,8 @@ specifications it links, before changing behaviour.
     and the packs' names), the `ASSAY_CONFIG`, `ASSAY_SEED` and `ASSAY_DIR` variables, the pre-commit hook and
     `enterTest` it adds, the built-in checks and the checks it turns on for the languages they enable, with the tools
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
-    shellcheck, shfmt, bats, kcov, diff-cover), the opt-in `tla` check (`assay.checks.tla.enable`, which brings
+    shellcheck, shfmt, bats, kcov, diff-cover; scalafmt and sbt for Scala's checks, which require `build.sbt`), the
+    opt-in `tla` check (`assay.checks.tla.enable`, which brings
     tlaplus18) and its `tla/<Name>.cfg` layout, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder
     marker, the `.qlty/` that `assay findings` writes and excludes through `.git/info/exclude`, the presets and
     `.assay-preset.json` record that `assay preset` writes or updates, and the output and exit
@@ -75,7 +76,8 @@ specifications it links, before changing behaviour.
 - `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with a stub `devenv`
   (`test/stub/devenv`); the base of the change in `test/base.bats`, delegation in `test/delegate.bats`, the hits log in
   `test/hits.bats`, `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
-  (with a synthetic later version of bash's preset), new code in `test/new-code.bats`, the guard in `test/guard.bats`,
+  (with a synthetic later version of bash's preset), Scala's preset and its `.scalafmt.conf` merges in
+  `test/scala-preset.bats` (with a stub scalafmt), new code in `test/new-code.bats`, the guard in `test/guard.bats`,
   the git hooks in `test/git-hook.bats`, the check builder's script in `test/rules-check.bats` (the last three over the
   example rule list `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
   of `test/rules/example.nix`), each built-in check that is assay's own code in a file of its own
@@ -95,8 +97,9 @@ specifications it links, before changing behaviour.
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working
   tree, and assay's own adoption, through the `devenv` on the PATH (2.4.0 or later); the Nix and bash fixtures of the
   default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; a rule pack and `assay rule new`
-  in `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`. It needs the network the
-  first time and takes a few minutes.
+  in `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the Scala checks on a
+  Scala 3 and sbt 2 fixture built by `assay preset scala`, each failing on its defect and printing its timings, in
+  `test/devenv/scala.bats`. It needs the network the first time and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/assert.bash test/helpers.bash test/devenv/helpers.bash test/stub/devenv devenv/bin/*`
 - `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network, the devenv module's
   evaluation against a stand-in for devenv's options (with `test/packs/` as its packs, and with the real

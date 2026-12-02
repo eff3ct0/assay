@@ -59,10 +59,13 @@ framework. `project/plugins.sbt` pins the four sbt 2 plugins; `lint.sbt` enables
 set. DisableSyntax also rejects `finalize` overrides and `final val` definitions (inlined constants can leave
 downstream bytecode stale). It does not repeat the compiler's unused checks.
 
-`assay preset scala` fills `.scalafmt.conf` from `scalafmt --version`. Its `# assay preset base:` comment records the
-version originally rendered. A merge uses that version for the old template and today's CLI for the new template,
-leaving the project's editable `version` in the local side of the merge. When only the CLI changes, update `version` as the
-fast check directs. A mismatch stops at scalafmt's version check, before it can invoke the downloading runner.
+`assay preset scala` fills `.scalafmt.conf` from `scalafmt --version`, and exits 2 before writing any file when scalafmt
+is not on the PATH. Its `# assay preset base:` comment records the version assay last filled in. A merge keeps both
+version lines out of the text merge: it merges the two templates as they are against the project's file with those
+lines turned back into the template's placeholder, so an edit next to them never conflicts, then writes today's CLI
+on the stamp and, on `version`, today's CLI when the project's `version` is still the stamp's, else the project's own.
+When only the CLI changes, update `version` as the fast check directs. A mismatch stops at scalafmt's version check,
+before it can invoke the downloading runner.
 
 `test/devenv/scala.bats` prints timings. On the Scala 3.10.1 fixture (sbt 2.0.12, scalafmt 3.11.5, warm dependencies),
 scalafmt took 0.50 s, within the fast set's 5 s budget. Compilation took 4.63 s, scalafix 3.05 s, and tests with

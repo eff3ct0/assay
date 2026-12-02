@@ -1261,16 +1261,54 @@ preset_shown=
 preset_todo=()
 record_changed=0
 
+# scalafmt_cli: the version of the scalafmt on the PATH, which fills .scalafmt.conf's `version` and its stamp, read by
+# read_scalafmt before any file of any preset is written, so that a missing scalafmt leaves the repo as it was.
+scalafmt_cli=
+read_scalafmt() {
+	local out
+	command -v scalafmt >/dev/null ||
+		die "scala's preset fills .scalafmt.conf's version from scalafmt, which is not on the PATH: enable languages.scala in the devenv"
+	out=$(scalafmt --version) || die "cannot read scalafmt's version"
+	[[ $out =~ ^scalafmt\ ([0-9]+(\.[0-9]+)+)$ ]] || die "unexpected scalafmt version: $out"
+	scalafmt_cli=${BASH_REMATCH[1]}
+}
+
+# .scalafmt.conf's template names the version as @SCALAFMT_VERSION@ twice: on the editable `version = ...` line and on
+# the stamp, `# assay preset base: scalafmt ...`, which records the version assay last filled in.
+scalafmt_version_line='version = @SCALAFMT_VERSION@'
+scalafmt_stamp_line='# assay preset base: scalafmt @SCALAFMT_VERSION@'
+
+# render_scalafmt <template> <out>: the template with today's scalafmt version in both places.
 render_scalafmt() {
-	local version
-	version=
-	if [ $# -eq 3 ]; then
-		version=$(sed -n 's/^# assay preset base: \(scalafmt [0-9.]*\)$/\1/p' "$3") || die "cannot read $3"
-	fi
-	# A file kept at adoption may lack the preset's stamp. Do not infer its base from its editable version setting.
-	if [ -z "$version" ]; then version=$(scalafmt --version) || die "cannot read scalafmt's version"; fi
-	[[ $version =~ ^scalafmt\ ([0-9]+(\.[0-9]+)+)$ ]] || die "unexpected scalafmt version: $version"
-	sed "s/@SCALAFMT_VERSION@/${BASH_REMATCH[1]}/g" "$1" >"$2" || die "cannot render $1"
+	sed "s/@SCALAFMT_VERSION@/$scalafmt_cli/g" "$1" >"$2" || die "cannot render $1"
+}
+
+# merge_scalafmt <target> <base-template> <their-template> <out> <base-label> <their-label>: the three-way merge of
+# .scalafmt.conf into <out>, exiting as git merge-file. Its version lines stay out of the text merge, so that they
+# never conflict with the project's edits next to them: the repo's `version` line and stamp go back to the template's
+# placeholders, the two templates merge as they are, and the result takes today's scalafmt on the stamp and, on the
+# `version` line, today's scalafmt when the repo's `version` is still the one its stamp records, else the repo's own,
+# which the scalafmt check then judges.
+merge_scalafmt() {
+	local version stamp result ours raw rc=0
+	version=$(awk 'index($0, "version = ") == 1 { print substr($0, 11); exit }' "$1") || die "cannot read $1"
+	stamp=$(awk 'index($0, "# assay preset base: scalafmt ") == 1 { print substr($0, 31); exit }' "$1") ||
+		die "cannot read $1"
+	result=$version
+	if [ -z "$version" ] || [ "$version" = "$stamp" ]; then result=$scalafmt_cli; fi
+	tmp_file ours
+	tmp_file raw
+	awk -v v="version = $version" -v s="# assay preset base: scalafmt $stamp" -v pv="$scalafmt_version_line" \
+		-v ps="$scalafmt_stamp_line" -v stamped="$stamp" '
+		!dv && $0 == v { print pv; dv = 1; next }
+		!ds && stamped != "" && $0 == s { print ps; ds = 1; next }
+		{ print }' "$1" >"$ours" || die "cannot read $1"
+	git merge-file -p --diff3 -L "$1" -L "$5" -L "$6" "$ours" "$2" "$3" >"$raw" || rc=$?
+	if [ "$rc" -ge 128 ]; then return "$rc"; fi
+	awk -v pv="$scalafmt_version_line" -v v="version = $result" -v c="$scalafmt_cli" '
+		$0 == pv { print v; next }
+		{ gsub(/@SCALAFMT_VERSION@/, c); print }' "$raw" >"$4" || die "cannot write the merge of $1"
+	return "$rc"
 }
 
 # apply_preset <language>: the language's pinned preset into the repo (the current directory, its root), file by
@@ -1281,7 +1319,7 @@ render_scalafmt() {
 # version is recorded whatever the outcome, so that a conflict once resolved, or a kept file once extended, is not
 # merged again.
 apply_preset() {
-	local lang=$1 from=${recorded[$1]:-} to f target other theirs base merged files diff rc todo changed=0
+	local lang=$1 from=${recorded[$1]:-} to f target other theirs base merged files diff rc todo changed=0 scalafmt_conf
 	preset_pinned "$lang"
 	to=$pinned
 	if [ -n "$from" ] && [ "$from" -gt "$to" ]; then
@@ -1297,7 +1335,9 @@ apply_preset() {
 	preset_files "$presets/$lang/$to" >"$files" || die "cannot list $presets/$lang/$to"
 	while IFS= read -r -d '' f; do
 		theirs=$presets/$lang/$to/$f
+		scalafmt_conf=
 		if [[ $lang/$f == scala/.scalafmt.conf ]]; then
+			scalafmt_conf=1
 			tmp_file theirs
 			render_scalafmt "$presets/$lang/$to/$f" "$theirs"
 		fi
@@ -1343,19 +1383,22 @@ apply_preset() {
 			continue
 		fi
 		if [ -f "$presets/$lang/$from/$f" ]; then
-			if [[ $lang/$f == scala/.scalafmt.conf ]]; then
-				render_scalafmt "$presets/$lang/$from/$f" "$base" "$target"
-			else
-				cat -- "$presets/$lang/$from/$f" >"$base" || die "cannot read $lang's preset $from"
-			fi
+			cat -- "$presets/$lang/$from/$f" >"$base" || die "cannot read $lang's preset $from"
 		else
 			: >"$base"
 		fi
 		# The preset did not change the file between the two versions.
-		if same_content "$base" "$theirs"; then continue; fi
+		if [ -n "$scalafmt_conf" ]; then
+			if same_content "$base" "$presets/$lang/$to/$f"; then continue; fi
+		elif same_content "$base" "$theirs"; then continue; fi
 		rc=0
-		git merge-file -p --diff3 -L "$target" -L "$lang's preset $from" -L "$lang's preset $to" \
-			"$target" "$base" "$theirs" >"$merged" || rc=$?
+		if [ -n "$scalafmt_conf" ]; then
+			merge_scalafmt "$target" "$base" "$presets/$lang/$to/$f" "$merged" "$lang's preset $from" \
+				"$lang's preset $to" || rc=$?
+		else
+			git merge-file -p --diff3 -L "$target" -L "$lang's preset $from" -L "$lang's preset $to" \
+				"$target" "$base" "$theirs" >"$merged" || rc=$?
+		fi
 		if [ "$rc" -eq 0 ] && same_content "$merged" "$target"; then continue; fi
 		if [ "$rc" -ge 128 ]; then die "git merge-file failed on $target (exit $rc)"; fi
 		cat -- "$merged" >"$target" || die "cannot write $target"
@@ -1431,6 +1474,9 @@ cmd_preset() {
 		echo "no preset to apply: no language this repo's devenv enables has a preset that applies"
 		finish 0
 	fi
+	for lang in "${langs[@]}"; do
+		if [ "$lang" = scala ]; then read_scalafmt; fi
+	done
 	for lang in "${langs[@]}"; do apply_preset "$lang"; done
 	if [ "$record_changed" = 1 ]; then
 		write_record

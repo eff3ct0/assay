@@ -424,7 +424,9 @@ ignored files are never read; with nothing to check, it passes.
   reports `skip <name> (no build.sbt)`. `scalafmt` passes every file git sees to `scalafmt --test
   --respect-project-filters`, so `.scalafmt.conf`'s `project.includePaths` and `project.excludePaths` choose which
   are checked, extensions it adds included; none matching is a pass. `assay preset scala` supplies the
-  [sbt plugins and linter settings](preset/README.md#scala). There is no on-change advisory check for sbt.
+  [sbt plugins and linter settings](preset/README.md#scala). There is no on-change advisory check for sbt: osv-scanner
+  does not read sbt's build. It does read a CycloneDX SBOM with Maven package URLs (osv-scanner 2.7.0), which
+  sbt-sbom (`com.github.sbt`, published for sbt 2 as 0.7.0) writes, so such a check could be added later.
 - The commands call three helpers the module puts on the PATH (`devenv/bin`): `assay-files [<glob>...]` (the files
   git sees that exist, NUL-terminated), `assay-nixf-tidy <file>...` and `assay-bats <dir>`.
 
