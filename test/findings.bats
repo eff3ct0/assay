@@ -338,6 +338,27 @@ without() {
 	grep -q '^A.scala:2: radarlint-scala/scala:S1764: ' <<<"$output"
 }
 
+@test "radarlint on a Python or Scala file whose name is not ASCII: its finding on new code fails, never exit 2" {
+	local_repo
+	jq '.findings.radarlint = ["python", "scala"]' "$BATS_TEST_DIRNAME/defaults/python.json" >"$T/both.json"
+	builtin_checks python
+	export ASSAY_CONFIG=$T/both.json
+	# qlty runs radarlint with no locale whatever the caller's: none here either, so the test does not rest on one.
+	unset LANG LC_ALL LC_CTYPE
+	mkdir -p 'src/ñandú'
+	printf '%s\n' 'def fresh(z):' '    w = 2' '    return z' >'src/ñandú/canción.py'
+	printf '%s\n' 'object A {' '  def f(a: Int): Boolean = a == a' '}' >'src/ñandú/Ünïcode.scala'
+	run --separate-stderr "$assay" findings
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	grep -qx 'src/ñandú/canción.py:2: radarlint-python/python:S1481: Remove the unused local variable "w".' <<<"$output"
+	grep -q '^src/ñandú/Ünïcode.scala:2: radarlint-scala/scala:S1764: ' <<<"$output"
+	run --separate-stderr "$assay" builtin findings
+	echo "$output$stderr"
+	[ "$status" -eq 1 ]
+	grep -qx 'src/ñandú/canción.py:2: radarlint-python/python:S1481: Remove the unused local variable "w".' <<<"$output"
+}
+
 @test "in TypeScript, Rust and Scala too: a new complex function fails, one the base has passes in a touched file" {
 	for f in tangled.ts tangled.rs tangled.scala; do
 		cd "$T"
