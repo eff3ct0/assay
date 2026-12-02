@@ -1,0 +1,29 @@
+# Task: assay#20, coverage of new code counts the lines inside a multi-line string
+
+Request, verbatim (p3rkins): «vale pues despliega agentes en herdr para que terminen de trabajar todas las tareas que
+faltan.» The orchestrator's brief: work https://github.com/eff3ct0/assay/issues/20 until it has a pull request ready
+for p3rkins, whose body says "Closes https://github.com/eff3ct0/assay/issues/20"; take any open decision yourself and
+record it in the commit message and the PR.
+
+## Decisions
+
+- The issue's first direction: `assay-bats` post-processes kcov's Cobertura report, so every repo gets the fix, not
+  only assay. Moving assay's embedded programs into files would fix assay alone; an upstream report does not fix it.
+- Measured with bash 5 (`PS4='+${LINENO}: ' bash -x`): bash reports one line per simple command, and for one that
+  spans several lines that line is not fixed: the end for an assignment (`a='1⏎2⏎3'` → its last line), the start for
+  a command with arguments (`printf '%s⏎' x` → its first line). So no single line of the span can be kept as is.
+- Each line a multi-line literal spans (`SglQuoted`, a `Lit` inside double quotes or a heredoc, as `shfmt --to-json`
+  places them) is grouped with the first line of its innermost statement; a heredoc's body and delimiter lines with
+  the line of its `<<` operator. Groups that share a line merge. In the report each group becomes its first listed
+  line, with the most hits any of its lines had; its other lines are dropped. Cobertura's counters (class, package,
+  root `lines-covered`, `lines-valid`, `line-rate`) are recomputed, since `assay measure` reads the root ones.
+- Out of scope, left as is: other multi-line commands with no multi-line string (`[[ a &&⏎ b ]]`, `x=$(⏎cmd⏎)`),
+  whose first lines kcov also lists with 0 hits.
+- A script shfmt cannot parse keeps kcov's lines unchanged.
+
+## Remaining steps
+
+1. Implement in `devenv/bin/assay-bats`; add jq and gawk to the `bats` check's packages.
+2. Tests in `test/defaults.bats`; docs in README and the script's header.
+3. Run `nix develop -c bats test/defaults.bats`, shellcheck, shfmt, then `devenv test`.
+4. Critic, recheck, PR.
