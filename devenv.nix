@@ -11,6 +11,7 @@
     ast-grep
     git
     jq
+    python3Packages.jsonschema
     # Bootstrap the Python integration fixture before its pyproject.toml exists.
     uv
     (callPackage ./nix/python-test-env.nix { })

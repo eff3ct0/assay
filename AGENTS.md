@@ -29,12 +29,16 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
     shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner), Python's checks' reliance on the
     project's venv (pytest, coverage.py, Hypothesis, deptry, import-linter) and the helpers they run (`assay-pytest`,
-    `assay-deptry`), the opt-in `tla` check (`assay.checks.tla.enable`, which adds tlaplus18) and its
+    `assay-deptry`), the opt-in `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
     `tla/<Name>.cfg` layout, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder marker, the `.qlty/` that
     `assay findings` writes and excludes through `.git/info/exclude`, the presets `assay preset` writes into them and
     merges later versions of, the development dependencies it adds with the project's package manager (uv), the record
     `.assay-preset.json`, and the output and exit codes of `assay check` (`--list` marking fast and off checks),
-    `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes);
+    `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
+    The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
+    (qlty, jscpd and scc; xmlstarlet reads Cobertura coverage);
+  - snapshot metrics consumers, through the JSON and exit codes of `assay measure` and its versioned contract,
+    `schema/measure.json` (installed as `share/assay/schema/measure.json` in the Nix package);
   - home-manager configurations, through the package, `homeManagerModules.default` and `lib.rulesCheck`. They rely on
     the module's options (`programs.assay.enable`, `package`, `rules` with its rule format, the read-only
     `rulesFile`), the global git hooks it registers in `programs.git.settings`, the `ASSAY_HITS_LOG` it sets and the
@@ -60,6 +64,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   `assay new-code`; the analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`;
   an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.
+- Snapshot metrics: `devenv shell -- assay measure` in an adopted repo or a directory extracted with `git archive`.
+  It needs no base; see [the JSON contract and exit codes](README.md#assay-measure).
 - The guard and the git hooks, from anywhere: `echo '<hook event>' | assay guard --rules <file>` and
   `assay git-hook --rules <file> <hook> [<git's arguments>]`, with ast-grep on the PATH too; `test/rules/example.json`
   is a rule list. `bash nix/rules-check.sh <file>` runs a rule list's examples, with `assay` on the PATH.
@@ -85,29 +91,33 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   of `test/rules/example.nix`. Each built-in check that is assay's own code has a file of its own
   (`test/agents-md.bats`, `test/ast-grep.bats`, `test/commit-trailers.bats`, `test/gitleaks.bats`,
   `test/suppressions.bats`, `test/findings.bats`, with real qlty and radarlint over `test/fixtures/findings/`,
-  and `test/tla.bats`, with real TLC),
-  `assay rule new` in `test/rule-new.bats`, every rule pack's tests and shape in `test/packs.bats` (over `packs/` and
-  `test/packs/`), the skills' text in `test/skills.bats`, the built-in checks as the module configures them in
-  `test/builtin.bats`, from `test/defaults/*.json`, which `nix flake check` compares with the module's, coverage of new
-  code in `test/coverage.bats` (real diff-cover), and the language checks' helpers (`devenv/bin`) in
-  `test/defaults.bats` (real kcov, bats, shfmt, nixf, and pytest, coverage.py and Hypothesis; deptry, which the
-  flake's nixpkgs lacks, is a fake there). The tools it needs are `nix/test-tools.nix`, shared by the dev
+  and `test/tla.bats`, with real TLC), `assay rule new` in `test/rule-new.bats`, every rule pack's tests and shape in
+  `test/packs.bats` (over `packs/` and `test/packs/`), the skills' text in `test/skills.bats`, the built-in checks as
+  the module configures them in `test/builtin.bats`, from `test/defaults/*.json`, which `nix flake check` compares with
+  the module's, coverage of new code in `test/coverage.bats` (real diff-cover), and the language checks' helpers
+  (`devenv/bin`) in `test/defaults.bats` (real kcov, bats, shfmt, nixf, and pytest, coverage.py and Hypothesis; deptry,
+  which the flake's nixpkgs lacks, is a fake there). The tools it needs are `nix/test-tools.nix`, shared by the dev
   shell and the sandbox; the dev shell brings them from the flake's nixpkgs, older than the devenv's (oxfmt 0.45 against
-  0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint and TLC come from assay's own `devenv.nix`
-  for the `bats` check. New behaviour gets a test there.
+  0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint, which the module brings only to repos with
+  Python or Scala, and TLC, which it brings only to repos that turn the `tla` check on, come from assay's own
+  `devenv.nix` for the `bats` check. New behaviour gets a test there.
+- Snapshot metrics: `nix develop -c bats test/measure.bats` for the CLI and schema against synthetic archives, and
+  `nix develop -c bats -f 'measure:' test/devenv/defaults.bats` for archived Nix and Bash fixtures in real devenv.
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working
   tree, and assay's own adoption, through the `devenv` on the PATH (2.4.0 or later); the Nix and bash fixtures of the
   default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; Python's fixture in
-  `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`; a rule pack and `assay rule new`
-  in `test/devenv/rules.bats`; and the `tla` check off and on in `test/devenv/tla.bats`. The Python fixture uses real
-  uv, PyPI and OSV for the clean scan, so the suite needs
-  the network and takes a few minutes.
+  `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`; the configured uv sync skipped
+  until `pyproject.toml` exists in `test/devenv/uv-sync.bats`; a rule pack and `assay rule new` in
+  `test/devenv/rules.bats`; and the `tla` check off and turned on in `test/devenv/tla.bats`. The Python fixture uses
+  real uv, PyPI and OSV for the clean scan, so the suite needs the network and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/*.bash test/devenv/*.bash test/stub/* devenv/bin/*`
-- `nix flake check`: shellcheck, `bats test`, the CLI's build, `qlty --version` with no network, the devenv module's
+- `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network,
+  the devenv module's
   evaluation against a stand-in for devenv's options (with `test/packs/` as its packs, and with the real
   `devenv/defaults.nix` and `packs/` too), and the home-manager module in a home built with the flake's `home-manager`
   input (its option checks, its git config driving a real commit, the skills it links, and `lib.rulesCheck` passing on
-  the example list and failing on a broken one), all in `nix/checks.nix`, in the sandbox. It does not run `test/devenv`.
+  the example list and failing on a broken one), in the sandbox. See `flake.nix` and `nix/checks.nix`. It does not
+  run `test/devenv`.
 - kcov is `nix/kcov.nix`: nixpkgs' kcov 43 with upstream's fix for ANSI-C quoted strings, without which bats 1.14
   loses all coverage after its first `run`. Drop the patch once nixpkgs' kcov has it.
 
