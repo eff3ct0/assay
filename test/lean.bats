@@ -201,7 +201,7 @@ theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 	local_repo
 	mkdir -p lean "$T/bin"
 	touch lean/lakefile.toml
-	printf '%s\n' '#!/usr/bin/env bash' 'echo "Lake version 5.0.0-src (Lean version 4.29.1)"' >"$T/bin/lake"
+	printf '%s\n' "#!$BASH" 'echo "Lake version 5.0.0-src (Lean version 4.29.1)"' >"$T/bin/lake"
 	chmod +x "$T/bin/lake"
 	PATH=$T/bin:$PATH run --separate-stderr "$assay" builtin lean
 	[ "$status" -eq 1 ]
@@ -217,7 +217,7 @@ theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 	[ "$status" -eq 127 ]
 	[ "$stderr" = "assay: cannot find lake on the PATH" ]
 	mkdir -p "$T/bin"
-	printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$T/bin/lake"
+	printf '%s\n' "#!$BASH" 'exit 1' >"$T/bin/lake"
 	chmod +x "$T/bin/lake"
 	PATH=$T/bin:$PATH run --separate-stderr "$assay" builtin lean
 	[ "$status" -eq 0 ]
@@ -285,4 +285,40 @@ LEAN
 	run --separate-stderr "$assay" check --base HEAD
 	[ "${lines[1]}" = "  statement changed: Proofs.Order.le_refl'" ]
 	[ "${lines[2]}" = "  statement changed: Proofs.Order.le_trans'" ]
+}
+
+@test "theorems of one name in two namespaces, and an equation-style theorem, are told apart" {
+	statements
+	cat >lean/Proofs/Shapes.lean <<'LEAN'
+namespace A
+theorem foo (n : Nat) : n = n := rfl
+end A
+
+namespace B
+theorem foo (n : Nat) : n + 0 = n := rfl
+end B
+
+section
+theorem eqn : ∀ n : Nat, n * 0 = 0
+  | 0 => rfl
+  | _ + 1 => rfl
+end
+
+theorem bar (a : Nat) : a + 0 = a := rfl
+LEAN
+	git add lean
+	git commit --quiet -m shapes
+	run --separate-stderr "$assay" check --base HEAD
+	[[ ${lines[1]} == "ok   demo "* ]]
+	sed -i 's/^  | 0 => rfl$/  | 0 => by rfl/' lean/Proofs/Shapes.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[[ ${lines[1]} == "ok   demo "* ]]
+	sed -i 's/^theorem bar (a : Nat) : a + 0 = a/theorem bar (a : Nat) (h : a = 0) : a + 0 = a/; s/^theorem foo (n : Nat) : n + 0 = n/theorem foo (n : Nat) (h : 0 < n) : n + 0 = n/' \
+		lean/Proofs/Shapes.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Shapes.B.foo" ]
+	[ "${lines[2]}" = "  statement changed: Proofs.Shapes.bar" ]
+	[[ ${lines[3]} == "ok   demo "* ]]
 }

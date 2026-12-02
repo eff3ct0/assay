@@ -522,8 +522,10 @@ renames_json() {
 
 # A theorem's statement is part of the contract of a Lean proof: a change that edits the statement of a theorem in
 # lean/ that exists at the base, or removes that theorem, is reported (`assay check`'s header, `assay new-code`'s
-# JSON), and fails nothing. A statement is compared as text: a module's `theorem <name>` (or `lemma`) up to its
-# first `:=`, comments left out and whitespace collapsed. A new theorem, or a change to a proof alone, is not reported.
+# JSON), and fails nothing. A statement is compared as text: a module's `theorem <name>` (or `lemma`) up to its first
+# `:=`, a line that starts with `|` or a `where`, comments left out and whitespace collapsed, by the name Lean gives it
+# (the namespaces open around it), after its module unless the name already starts with it. A new theorem, or a
+# change to a proof alone, is not reported.
 
 # Prints "<module>.<name>\t<statement>" for each theorem in a Lean file, its module in the variable module.
 IFS= read -r -d '' statements_awk <<'AWK' || true
@@ -539,17 +541,36 @@ END {
     if (two == "--") { while (i <= n && substr(text, i, 1) != "\n") i++; out = out "\n"; continue }
     out = out substr(text, i, 1)
   }
+  # A line that starts with | (an equation, `theorem t : ∀ n, … | 0 => …`) ends a statement: marked \001.
+  gsub(/\n[ \t]*\|/, "\n\001 ", out)
   gsub(/[[:space:]]+/, " ", out)
-  out = " " out
-  while (match(out, / (theorem|lemma) [^ ]+ /)) {
-    head = substr(out, RSTART + 1, RLENGTH - 2)
-    sub(/^(theorem|lemma) /, "", head)
-    out = substr(out, RSTART + RLENGTH)
-    end = index(out, ":=")
-    statement = (end > 0) ? substr(out, 1, end - 1) : out
-    sub(/ +$/, "", statement)
-    print module "." head "\t" statement
-    if (end > 0) out = substr(out, end)
+  out = " " out " "
+  # The namespaces open at each point (a section opens none), so that a theorem's name is the one Lean gives it.
+  depth = 0
+  while (match(out, / (namespace|section|end|theorem|lemma) /)) {
+    kw = substr(out, RSTART + 1, RLENGTH - 2)
+    out = substr(out, RSTART + RLENGTH - 1)
+    if (kw == "end") { if (depth > 0) depth--; continue }
+    if (kw == "section") { ns[++depth] = ""; continue }
+    if (!match(out, /^ [^ ]+/)) break
+    name = substr(out, 2, RLENGTH - 1)
+    out = substr(out, RLENGTH + 1)
+    if (kw == "namespace") { ns[++depth] = name; continue }
+    prefix = ""
+    for (k = 1; k <= depth; k++) if (ns[k] != "") prefix = prefix ns[k] "."
+    if (substr(name, 1, 7) == "_root_.") { name = substr(name, 8); prefix = "" }
+    full = prefix name
+    # The statement: up to the first :=, an equation's |, a where, or the next declaration.
+    stop = length(out) + 1
+    p = index(out, ":="); if (p > 0 && p < stop) stop = p
+    p = index(out, "\001"); if (p > 0 && p < stop) stop = p
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|@\[)( |$)/) && RSTART < stop) stop = RSTART
+    statement = substr(out, 1, stop - 1)
+    gsub(/^ +| +$/, "", statement)
+    # <Module>.<name>, without repeating the module when the namespace already names it.
+    key = (substr(full, 1, length(module) + 1) == module ".") ? full : module "." full
+    print key "\t" statement
+    out = substr(out, stop)
   }
 }
 AWK
