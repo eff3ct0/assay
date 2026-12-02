@@ -7,13 +7,13 @@ source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 
 untimed() { sed -E 's/ [0-9]+\.[0-9]{2}s/ Ns/g' <<<"$output"; }
 
-@test "assay check --list shows the built-in checks, all fast but findings and tla, which is off" {
+@test "assay check --list shows the built-in checks, all fast but findings, lean and tla, which are off" {
 	local_repo
 	builtin_checks plain
 	run --separate-stderr "$assay" check --list
 	[ "$status" -eq 0 ]
 	[ "$output" = "$(printf '%s\n' 'actionlint (fast)' 'agents-md (fast)' 'ast-grep (fast)' 'commit-trailers (fast)' \
-		findings 'gitleaks (fast)' 'oxfmt (fast)' 'preset (fast)' 'suppressions (fast)' 'tla (off)')" ]
+		findings 'gitleaks (fast)' 'lean (off)' 'oxfmt (fast)' 'preset (fast)' 'suppressions (fast)' 'tla (off)')" ]
 }
 
 @test "the tla check, turned on in a repo with no tla/*.cfg, is skipped" {

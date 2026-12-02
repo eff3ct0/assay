@@ -16,5 +16,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: cachix/install-nix-action@v31
+      # The lean check's tests run lake check, whose sandbox is bubblewrap: Ubuntu's AppArmor restricts the
+      # unprivileged user namespaces it needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: nix profile add nixpkgs#devenv
       - run: devenv test

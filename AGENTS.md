@@ -26,7 +26,12 @@ specifications it links, before changing behaviour.
     `enterTest` it adds, the built-in checks and the checks it turns on for the languages they enable, with the tools
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
     shellcheck, shfmt, bats, kcov, diff-cover), the opt-in `tla` check (`assay.checks.tla.enable`, which brings
-    tlaplus18) and its `tla/<Name>.cfg` layout, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder
+    tlaplus18) and its `tla/<Name>.cfg` layout, the `lean` check (`assay.checks.lean`, on with `languages.lean4.enable`
+    or `assay.checks.lean.enable`, which brings Lean and bubblewrap), its `lean/` layout (a Lake package with
+    `lakefile.*`, `lake-manifest.json`, `.gitignore` ignoring `/.lake`, a `vectors` executable), the link comments
+    (`-- assay: abstracts <path>` in a proof module, `assay: proved in lean/<Module path>.lean` in each file it
+    abstracts) and the vectors' format (`lean/vectors/<Name>.jsonl`, one compact `{"input": …, "output": …}` per line),
+    the `statement changed:` lines of `assay check`'s header and the `statements_changed` key of `assay new-code`'s JSON, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder
     marker, the `.qlty/` that `assay findings` writes and excludes through `.git/info/exclude`, the presets and
     `.assay-preset.json` record that `assay preset` writes or updates, and the output and exit
     codes of `assay check`, `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it
@@ -81,22 +86,27 @@ specifications it links, before changing behaviour.
   of `test/rules/example.nix`), each built-in check that is assay's own code in a file of its own
   (`test/agents-md.bats`, `test/ast-grep.bats`, `test/commit-trailers.bats`, `test/gitleaks.bats`,
   `test/suppressions.bats`, `test/findings.bats`, with real qlty and radarlint over `test/fixtures/findings/`,
-  `test/tla.bats`, with real TLC), `assay rule new` in `test/rule-new.bats`, every rule pack's tests and shape in
+  `test/tla.bats`, with real TLC, and `test/lean.bats`, with real Lean over the bash fixture `test/fixtures/lean/`,
+  skipped where Lean 4.35.0 or later, a C compiler or bubblewrap is missing, as in the dev shell), `assay rule new` in
+  `test/rule-new.bats`, every rule pack's tests and shape in
   `test/packs.bats` (over `packs/` and `test/packs/`), the skills' text in `test/skills.bats`, the built-in checks as
   the module configures them in `test/builtin.bats`, from `test/defaults/*.json`, which `nix flake check` compares with
   the module's, coverage of new code in `test/coverage.bats` (real diff-cover), and the language checks' helpers
   (`devenv/bin`) in `test/defaults.bats` (real kcov, bats, shfmt, nixf). The tools it needs are `nix/test-tools.nix`,
   shared by the dev shell and the sandbox; the dev shell brings them from the flake's nixpkgs, older than the devenv's
   (oxfmt 0.45 against 0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint, which the module brings
-  only to repos with Python or Scala, and TLC, which it brings only to repos that turn the `tla` check on, come from
-  assay's own `devenv.nix` for the `bats` check. New behaviour gets a test there.
+  only to repos with Python or Scala, TLC, which it brings only to repos that turn the `tla` check on, and Lean with
+  bubblewrap, only to repos that turn the `lean` check on, come from assay's own `devenv.nix` for the `bats` check.
+  The fixture's own host test, `test/fixtures/lean/test/version.bats`, runs in the `bats` check like any other. New
+  behaviour gets a test there.
 - Snapshot metrics: `nix develop -c bats test/measure.bats` for the CLI and schema against synthetic archives, and
   `nix develop -c bats -f 'measure:' test/devenv/defaults.bats` for archived Nix and Bash fixtures in real devenv.
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working
   tree, and assay's own adoption, through the `devenv` on the PATH (2.4.0 or later); the Nix and bash fixtures of the
   default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; a rule pack and `assay rule new`
-  in `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`. It needs the network the
-  first time and takes a few minutes.
+  in `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the `lean` check off and
+  turned on, the bash fixture passing `assay check` with `lean` and `bats`, and an older Lean, in
+  `test/devenv/lean.bats`. It needs the network the first time and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/assert.bash test/helpers.bash test/devenv/helpers.bash test/stub/devenv devenv/bin/*`
 - `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network, the devenv module's
   evaluation against a stand-in for devenv's options (with `test/packs/` as its packs, and with the real

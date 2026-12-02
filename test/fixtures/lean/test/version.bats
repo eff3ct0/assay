@@ -14,6 +14,6 @@ source "${BATS_TEST_DIRNAME:?}/../version.sh"
 			return 1
 		fi
 		n=$((n + 1))
-	done <"$BATS_TEST_TMPDIR/vectors"
+	done <"${BATS_TEST_TMPDIR:?}/vectors"
 	[ "$n" -gt 0 ]
 }

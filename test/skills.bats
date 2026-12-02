@@ -77,7 +77,7 @@ frontmatter() { awk -v f="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "
 	done
 }
 
-@test "assay-property's description names its triggers, and its text holds the ladder, the tables, TLA+ and Lean" {
+@test "assay-property's description names its triggers, and its text holds the ladder, the tables, TLA+, and Lean's layout, vectors, host tests and links" {
 	local skill=$skills/assay-property/SKILL.md part
 	description=$(frontmatter "$skill" description)
 	for part in \
@@ -99,8 +99,16 @@ frontmatter() { awk -v f="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "
 		'4. a TLA+ model: correctness depends on the interleaving of actors that are separate systems (processes, jobs,' \
 		'machines sharing a git ref, a database, a queue), on retries or crashes mid-step, or the design is not code yet; it' \
 		'pays off before writing a protocol, or after an incident caused by a race;' \
-		'5. a Lean proof: a property must hold for unbounded inputs, a failure is costly, and the core is small and pure; the' \
-		'proof covers the algorithm, and a property-based test ties the code to the same specification.' \
+		'5. a Lean proof, when all of these hold:' \
+		'- a property must hold for every input, unbounded, and sampling it (step 2) is not enough evidence: the input space' \
+		'is too large or its rare cases are the dangerous ones;' \
+		'- a failure is costly: money and other arithmetic that must be exact, a parser or serializer whose output is' \
+		'persisted or crosses a trust boundary, a merge, ordering or comparison that other code relies on being total, an' \
+		'- the core is small, pure and deterministic: a function from data to data, a few hundred lines at most, which the' \
+		'host code exposes so a test can call it on one input;' \
+		'- its inputs and outputs have a JSON encoding, so that vectors can cross languages.' \
+		'proof: code whose correctness depends on interleaving (step 4), I/O, glue, UI, or a property that only restates' \
+		'what the code computes. Climb to it on your own judgement, and name the proof, and why, in your report.' \
 		'**Forms**: round-trip (`decode (encode x) == x`), invariant, idempotence, oracle (a simple, slow version, or the old' \
 		'implementation during a refactor), metamorphic relation (adding a filter never grows the result), stateful model' \
 		'- It does not restate the implementation' \
@@ -126,10 +134,31 @@ frontmatter() { awk -v f="$2" 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "
 		'`nix shell nixpkgs#tlaplus18 -c tlc -config <Name>.cfg <Name>.tla`' \
 		'- **Budget**: each configuration finishes in under a minute. Shrink the constants rather than grow the budget.' \
 		'(`assay.checks.tla.enable = true;`), which brings TLC (`tlaplus18`) into its devenv.' \
-		'- Through devenv'"'"'s `languages.lean4.enable` (nixpkgs'"'"' `lean4`, Lake included), with the Lake package in `lean/`.' \
-		'- Without elan, `lean-toolchain` is ignored: the version is the devenv'"'"'s.' \
-		'- assay gains a `lean` check (`lake build --wfail`, so that a `sorry` fails; full run, on with the language) with the' \
+		'- **The reference** is a Lean `def` of the algorithm, small and executable, written for clarity, not speed, with the' \
+		'translated into Lean, nor generated from it.' \
+		'- **Conformance vectors**: for each reference, the Lean package computes a deterministic list of cases, every input' \
+		'them as `lean/vectors/<Name>.jsonl`, one compact JSON object per line, `{"input": …, "output": …}`, from Lean'"'"'s' \
+		'- **The host test**: an ordinary test in the repo'"'"'s own suite, in the host language, reads' \
+		'**Layout**: `lean/` at the repo root is a Lake package, as `lake new <Package> lib.toml` writes it, without its' \
+		'- `lean/lake-manifest.json`, which the first `lake build` writes, committed;' \
+		'- `lean/.gitignore` with the line `/.lake`;' \
+		'defaultTargets = ["Proofs"]' \
+		'def references : List (String × List Json) :=' \
+		'IO.FS.writeFile (System.FilePath.mk dir / s!"{name}.jsonl") (String.join (vectors.map (·.compress ++ "\n")))' \
+		'`cd lean && rm -rf vectors && lake exe vectors vectors`.' \
+		'done <"${BATS_TEST_TMPDIR:?}/vectors"' \
+		'- Python: a pytest test parametrized over the file'"'"'s lines, `json.loads` each.' \
+		'- TypeScript: a Vitest `test.each` over the file'"'"'s lines, `JSON.parse` each.' \
+		'- Rust: a `cargo test` that reads the file with `include_str!` and decodes each line with `serde_json`.' \
+		'- Scala: a munit test that reads the file and decodes each line with the repo'"'"'s JSON library.' \
+		'**The `lean` check**: on with `languages.lean4.enable`; a repo of another language turns it on in its `devenv.nix`' \
+		'(`assay.checks.lean.enable = true;`), without declaring Lean as one of its languages, which brings nixpkgs'"'"' `lean4`' \
+		'(Lake included) into its devenv. It needs Lean 4.35.0 or later. Run `assay check lean` before each commit; every full' \
+		'(`statement changed: <Module>.<theorem>`) and in `assay new-code`'"'"'s JSON. Never weaken a statement to make a proof go' \
 		'A model'"'"'s or proof'"'"'s header lists the files it abstracts, and each of those files carries a comment naming the model' \
+		'- **Lean proofs**: the proof module carries one line per file it abstracts, `-- assay: abstracts <path>` (relative to' \
+		'the repo root); each of those files carries a comment holding `assay: proved in lean/<Module path>.lean`, in its' \
+		'names it; for a proof, `assay check lean` passes, and the host test replays every vectors file.' \
 		'Quint (its `verify` downloads Apalache), Apalache (not in nixpkgs), trace validation and model-based test generation.'; do
 		if ! grep -qF -- "$part" "$skill"; then
 			echo "missing: $part"
