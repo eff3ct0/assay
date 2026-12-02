@@ -18,12 +18,15 @@ record it in the commit message and the PR.
   line, with the most hits any of its lines had; its other lines are dropped. Cobertura's counters (class, package,
   root `lines-covered`, `lines-valid`, `line-rate`) are recomputed, since `assay measure` reads the root ones.
 - Out of scope, left as is: other multi-line commands with no multi-line string (`[[ a &&⏎ b ]]`, `x=$(⏎cmd⏎)`),
-  whose first lines kcov also lists with 0 hits.
+  whose first lines kcov also lists with 0 hits. Commands inside a multi-line `$( )` are traced at their own lines
+  (with bash's off-by-one quirks), so folding a command substitution would hide real lines: not done. A heredoc inside
+  a multi-line `$( )` keeps a 0-hit body line (bash traces its command at the delimiter line, which kcov does not
+  list); README says so.
 - A script shfmt cannot parse keeps kcov's lines unchanged.
 
 ## Remaining steps
 
-1. Implement in `devenv/bin/assay-bats`; add jq and gawk to the `bats` check's packages.
-2. Tests in `test/defaults.bats`; docs in README and the script's header.
-3. Run `nix develop -c bats test/defaults.bats`, shellcheck, shfmt, then `devenv test`.
-4. Critic, recheck, PR.
+1. Done: `devenv/bin/assay-bats`, jq and gawk in the `bats` check's packages, a test in `test/defaults.bats`, README
+   and the script's header.
+2. Run `nix develop -c bats test/defaults.bats`, shellcheck, shfmt, then `devenv test`.
+3. Critic, recheck, PR.

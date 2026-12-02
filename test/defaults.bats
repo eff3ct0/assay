@@ -283,3 +283,49 @@ fake_deptry() {
 	run --separate-stderr "$bin/assay-deptry"
 	[ "${lines[-1]}" = '(.*/)?conftest\.py' ]
 }
+
+# counters <cobertura.xml>: the root's, then each package's, lines-covered and lines-valid, then each class's line-rate.
+counters() {
+	awk '
+    /<coverage |<package / { c = $0; sub(/.*lines-covered="/, "", c); sub(/".*/, "", c); v = $0; sub(/.*lines-valid="/, "", v); sub(/".*/, "", v); print c "/" v }
+    /<class / { r = $0; sub(/.*line-rate="/, "", r); sub(/".*/, "", r); print r }
+  ' "$1"
+}
+
+@test "assay-bats counts a multi-line string's lines as its statement's first line, with the most hits of any" {
+	needs_kcov
+	local_repo
+	mkdir -p test
+	cat >multi.sh <<'SH'
+assigned='one
+two'
+printf '%s
+' printed | awk '
+  { print }
+'
+quoted="a
+$assigned
+b"
+cat <<END
+$quoted
+END
+untested() {
+	awk '
+    { print }
+  '
+}
+SH
+	# shfmt -f takes it for a shell script but cannot parse it: kcov's lines stay as they are.
+	printf "if then\n'a\nb'\n" >broken.sh
+	printf '@test "runs" { run bash "$BATS_TEST_DIRNAME/../multi.sh"; }\n' >test/a.bats
+	git add -A
+	run --separate-stderr "$bin/assay-bats" .git/assay/kcov
+	echo "$output"
+	[ "$status" -eq 0 ]
+	run hits .git/assay/kcov/bats/cobertura.xml
+	echo "$output"
+	[ "$output" = "$(printf '%s\n' broken.sh:1:0 broken.sh:2:0 broken.sh:3:0 multi.sh:1:1 multi.sh:3:1 multi.sh:9:1 multi.sh:10:1 multi.sh:14:0)" ]
+	run counters .git/assay/kcov/bats/cobertura.xml
+	echo "$output"
+	[ "$output" = "$(printf '%s\n' 4/8 4/8 0.000 0.800)" ]
+}

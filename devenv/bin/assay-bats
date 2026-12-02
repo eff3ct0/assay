@@ -4,7 +4,8 @@
 # aside), executed or not, and nothing else: so a new script no test runs counts as uncovered, and diff-cover counts
 # no other language's lines. With no .bats file, the report still lists every script. <dir> is emptied first, since
 # kcov adds to what it finds there. kcov's standard error, which mixes bats'
-# own with the continuation lines of multi-line commands it traced, goes to <dir>/kcov.stderr.
+# own with the continuation lines of multi-line commands it traced, goes to <dir>/kcov.stderr. A multi-line string or
+# heredoc counts as one line of the report, the first of its statement's that kcov lists, since bash traces only one.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -71,6 +72,100 @@ if [ ${#dirs[@]} -gt 0 ]; then
 fi
 rc=0
 kcov "${args[@]}" "$out" "$out/runner/bats" "${tests[@]}" 2>"$out/kcov.stderr" || rc=$?
+
+# kcov lists every line of a multi-line string as code, but bash traces one line per simple command: the last line of
+# an assignment (a='1⏎2' traces as its second line), the first of a command with arguments (printf '1⏎2' as its
+# first), and never a heredoc's body. So the lines a string spans, as shfmt's syntax tree places them, form a group
+# with the first line of the statement that holds the string (a heredoc's body and delimiter, with its << operator's
+# line); groups that share a line merge. Each group stays in the report as its first listed line, with the most hits
+# any of its lines had, and the counters of what changed are recomputed. A script shfmt cannot parse keeps its lines.
+# shellcheck disable=SC2016 # jq's own $s, $t and $file
+groups_jq='
+  def groups($s):
+    if type == "object" then
+      if has("Position") then .Pos.Line as $t | .[] | groups($t)
+      elif .Hdoc != null and has("OpPos") then
+        .OpPos.Line as $t | [$t, .Hdoc.Pos.Line, .Hdoc.End.Line], (.Hdoc | groups($t)), (.Word | groups($s))
+      elif (.Type == "SglQuoted" or .Type == "Lit") and .Pos.Line < .End.Line then [$s, .Pos.Line, .End.Line]
+      else .[] | groups($s)
+      end
+    elif type == "array" then .[] | groups($s)
+    else empty
+    end;
+  groups(0) | [$file] + . | @tsv
+'
+# shellcheck disable=SC2016 # awk's own $0 and fields
+fold_awk='
+  function find(k) { while (parent[k] != k) k = parent[k]; return k }
+  function node(k) { if (!(k in parent)) parent[k] = k; return find(k) }
+  function join(a, b) { a = node(a); b = node(b); if (a != b) parent[b] = a }
+  function attr(s, name) { sub(".*" name "=\"", "", s); sub("\".*", "", s); return s }
+  function set(s, name, v) { sub(name "=\"[^\"]*\"", name "=\"" v "\"", s); return s }
+  # tally(i, h, when): line i, with h hits, in the counters of its class, its package and the root, before or after.
+  function tally(i, h, when, w, k) {
+    w[1] = "class" cls[i]; w[2] = "package" pkg[i]; w[3] = "root"
+    for (k = 1; k <= 3; k++) { valid[when, w[k]]++; if (h > 0) covered[when, w[k]]++ }
+  }
+  # The counters of an element whose lines changed: kcov wrote them on the coverage and package elements (less what
+  # changed), and only the line rate on a class.
+  function counters(s, what, v, cv) {
+    v = valid["after", what]; cv = covered["after", what]
+    if (v == valid["before", what] && cv == covered["before", what]) return s
+    if (s ~ /lines-valid=/) {
+      v = attr(s, "lines-valid") - valid["before", what] + v
+      cv = attr(s, "lines-covered") - covered["before", what] + cv
+      s = set(set(s, "lines-valid", v), "lines-covered", cv)
+    }
+    return set(s, "line-rate", sprintf("%.3f", v ? cv / v : 1))
+  }
+  FILENAME == ARGV[1] { for (l = $3; l <= $4; l++) join($1 SUBSEP $2, $1 SUBSEP l); next }
+  FNR == 1 { if (pass) total = n; pass++; p = c = n = 0 }
+  /<source>/ { src = $0; sub(/.*<source>/, "", src); sub(/<\/source>.*/, "", src) }
+  /<package / { p++ }
+  /<class / { c++; f = attr($0, "filename"); if (f !~ /^\//) f = src f }
+  /<line / { n++ }
+  pass == 1 {
+    if (/<line /) {
+      key[n] = f SUBSEP attr($0, "number"); hits[n] = attr($0, "hits") + 0; pkg[n] = p; cls[n] = c
+      if (key[n] in parent) {
+        r = find(key[n])
+        if (!(r in first)) first[r] = n
+        if (hits[n] > most[r]) most[r] = hits[n]
+      }
+    }
+    next
+  }
+  FNR == 1 {
+    for (i = 1; i <= total; i++) {
+      tally(i, hits[i], "before")
+      h = hits[i]
+      if (key[i] in parent) {
+        r = find(key[i])
+        if (first[r] != i) { drop[i] = 1; continue }
+        if (most[r] != h) { h = most[r]; newhits[i] = h }
+      }
+      tally(i, h, "after")
+    }
+  }
+  /<coverage / { $0 = counters($0, "root") }
+  /<package / { $0 = counters($0, "package" p) }
+  /<class / { $0 = counters($0, "class" c) }
+  /<line / { if (n in drop) next; if (n in newhits) $0 = set($0, "hits", newhits[n]) }
+  { print }
+'
+report=$out/bats/cobertura.xml
+if [ -f "$report" ]; then
+	: >"$out/runner/groups"
+	while IFS= read -r f; do
+		# shellcheck disable=SC2094 # --filename only names the file it reads
+		if shfmt --to-json --filename "$f" <"$f" >"$out/runner/tree" 2>/dev/null; then
+			jq -r --arg file "$f" "$groups_jq" "$out/runner/tree" >>"$out/runner/groups"
+		fi
+	done <"$out/runner/scripts"
+	awk -F '\t' "$fold_awk" "$out/runner/groups" "$report" "$report" >"$out/runner/cobertura.xml"
+	mv "$out/runner/cobertura.xml" "$report"
+fi
+
 if [ "$rc" -ne 0 ]; then
 	echo "assay-bats: kcov's and bats' standard error: $1/kcov.stderr"
 fi
