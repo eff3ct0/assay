@@ -31,4 +31,11 @@ record it in the commit message and the PR.
    and the script's header.
 2. Done: tests, `devenv test`, first critic (F1 README wording, F2 dropped lines hid untested edits, F3 undocumented
    `$( )` case: all three addressed by keeping the lines with the group's hits and the README's wording).
-3. Recheck of F1–F3 and the fix's diff, then remove this file and open the PR.
+3. Done: recheck. F1 and F2 fixed; F3 not fixed (inside a multi-line `$( )` every line of a multi-line string keeps
+   0 hits though a test runs it: bash traces the command at a line outside the group, e.g. the `)` line). Not a
+   regression against main. The README's wording was corrected after the recheck, unreviewed.
+
+## Open decision for p3rkins
+
+F3: either accept it as documented, or widen a group inside a multi-line `$( )` to the substitution's lines, which
+needs a measured rule for where bash traces commands there (its off-by-one quirks). Remove this file once decided.

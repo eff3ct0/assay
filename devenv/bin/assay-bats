@@ -5,7 +5,7 @@
 # no other language's lines. With no .bats file, the report still lists every script. <dir> is emptied first, since
 # kcov adds to what it finds there. kcov's standard error, which mixes bats'
 # own with the continuation lines of multi-line commands it traced, goes to <dir>/kcov.stderr. Every line of a
-# multi-line string or heredoc that kcov lists gets the hits of its whole statement, since bash traces only one of them.
+# multi-line string or heredoc that kcov lists gets the most hits of the string's lines and its statement's first line.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then

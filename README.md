@@ -445,8 +445,9 @@ venvs (below). With nothing to check, a check passes.
   body) that kcov lists gets the most hits kcov gave any line of the string or of the first line of the statement
   that holds it: an edit inside an embedded program counts as covered when a test runs its command, and as uncovered
   when none does. Other multi-line commands keep kcov's lines, those bash never traces included: the first line of
-  `[[ a &&⏎ b ]]`, and inside a multi-line `$( )` a heredoc's body or a multi-line string's first line, since bash
-  traces a command there at a line kcov may not list.
+  `[[ a &&⏎ b ]]`. Inside a multi-line `$( )`, a heredoc's body and every line of a multi-line string can keep 0 hits
+  even when a test runs the command, since bash traces that command at a line outside the string's group (the
+  substitution's last line, for instance): an edit there counts as uncovered, as it did before.
   nixpkgs has kcov for Linux only: elsewhere `bats` fails on the missing tool until the repo turns it off with a
   reason.
 - Python's checks each require `pyproject.toml` at the root, and run from it. The standalone CLIs come from nixpkgs:
