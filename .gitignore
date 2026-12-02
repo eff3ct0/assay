@@ -9,3 +9,6 @@ devenv.local.nix
 devenv.local.yaml
 # devenv's git-hooks writes it, a symlink into the store.
 .pre-commit-config.yaml
+
+# Python bytecode from running the collector out of the checkout.
+__pycache__/
