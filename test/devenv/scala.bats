@@ -54,6 +54,16 @@ scala_check() {
 	scala_check 1 scalafmt
 	[[ $output == *"New file.scala"* ]]
 	rm 'New file.scala'
+	# The project's own filters decide: an extension it adds is checked, and nothing to check passes.
+	printf 'object  Extra{val x=1}\n' >Extra.scalax
+	scala_check 0 scalafmt
+	printf '%s\n' 'project.includePaths."+" = ["glob:**.scalax"]' >>.scalafmt.conf
+	scala_check 1 scalafmt
+	[[ $output == *Extra.scalax* ]]
+	rm Extra.scalax
+	printf '%s\n' 'project.excludePaths = ["glob:**"]' >>.scalafmt.conf
+	scala_check 0 scalafmt
+	git restore .scalafmt.conf
 
 	sed -i '/object Calc {/a\  var counter: Int = 0' "$src"
 	scala_check 1 scala-compile

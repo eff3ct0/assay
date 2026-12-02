@@ -66,6 +66,8 @@ fast check directs. A mismatch stops at scalafmt's version check, before it can 
 
 `test/devenv/scala.bats` prints timings. On the Scala 3.10.1 fixture (sbt 2.0.12, scalafmt 3.11.5, warm dependencies),
 scalafmt took 0.50 s, within the fast set's 5 s budget. Compilation took 4.63 s, scalafix 3.05 s, and tests with
-coverage 5.89 s (5.88 s on repeat). The coverage run uses an in-memory task cache: after `clean`, restoring instrumented
+coverage 5.89 s (5.88 s on repeat). A later run on a machine shared with other heavy jobs, after scalafmt began
+receiving every file git sees in one argument file, measured scalafmt at 0.65 to 1.24 s, still within budget,
+compilation at 7.17 s, scalafix at 3.47 s and tests with coverage at 6.09 to 10.10 s. The coverage run uses an in-memory task cache: after `clean`, restoring instrumented
 classes alone cannot restore their scoverage metadata. It runs `testFull` and maps each Cobertura class through the
 report's real source roots before diff-cover measures it.

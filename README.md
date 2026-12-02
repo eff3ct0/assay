@@ -421,7 +421,9 @@ ignored files are never read; with nothing to check, it passes.
   nixpkgs has kcov for Linux only: elsewhere `bats` fails on the missing tool until the repo turns it off with a
   reason.
 - Scala checks require `build.sbt`. Without it, `assay check --list` still lists all four by name; running `assay check`
-  reports `skip <name> (no build.sbt)`. `assay preset scala` supplies the
+  reports `skip <name> (no build.sbt)`. `scalafmt` passes every file git sees to `scalafmt --test
+  --respect-project-filters`, so `.scalafmt.conf`'s `project.includePaths` and `project.excludePaths` choose which
+  are checked, extensions it adds included; none matching is a pass. `assay preset scala` supplies the
   [sbt plugins and linter settings](preset/README.md#scala). There is no on-change advisory check for sbt.
 - The commands call three helpers the module puts on the PATH (`devenv/bin`): `assay-files [<glob>...]` (the files
   git sees that exist, NUL-terminated), `assay-nixf-tidy <file>...` and `assay-bats <dir>`.

@@ -8,11 +8,26 @@ lib.optionalAttrs (config.languages.scala.enable or false) (
     scalafmt = {
       # Use scalafmt's native-image version check on the JVM: even for complex HOCON, a mismatch prints the
       # bundled version to set instead of starting the dynamic (downloading) runner.
+      # Every file git sees goes to scalafmt, so the project's own includePaths and excludePaths choose what to
+      # check (custom extensions too) while ignored files stay out. They go in one argument file, which keeps a
+      # single JVM; scalafmt trims its lines, so a name that ends in a blank or holds a newline goes as an argument
+      # instead. With no file, scalafmt would walk the whole tree; with none matching, there is nothing to check.
       exec = ''
         set -o pipefail
         export JDK_JAVA_OPTIONS="''${JDK_JAVA_OPTIONS:-} -Dscalafmt.native-image=true"
-        assay-files '**/*.scala' '**/*.sc' '**/*.sbt' | sed -z 's|^|./|' |
-          xargs -0 -r scalafmt --test --respect-project-filters
+        all=$ASSAY_DIR/scalafmt-all list=$ASSAY_DIR/scalafmt-files err=$ASSAY_DIR/scalafmt-stderr
+        assay-files >"$all" || exit
+        args=()
+        while IFS= read -r -d "" f; do
+          if [[ $f == *$'\n'* || $f == *[[:space:]] ]]; then args+=("./$f"); else printf './%s\n' "$f"; fi
+        done <"$all" >"$list"
+        if [ -s "$list" ]; then args+=("@$list"); fi
+        if [ ''${#args[@]} -eq 0 ]; then exit 0; fi
+        rc=0
+        scalafmt --test --respect-project-filters "''${args[@]}" 2>"$err" || rc=$?
+        cat "$err" >&2
+        if [ "$rc" -ne 0 ] && grep -q 'Error$NoMatchingFiles' "$err"; then exit 0; fi
+        exit "$rc"
       '';
       fast = true;
       packages = [
