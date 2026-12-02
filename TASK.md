@@ -4,6 +4,38 @@ Removed once the last critic passes.
 
 ## The request, verbatim
 
+The current handoff, verbatim:
+
+```text
+Work https://github.com/eff3ct0/assay/issues/7, a sub-issue of the map https://github.com/eff3ct0/nixos-config/issues/70, until it has a pull request ready for p3rkins.
+
+p3rkins's request, verbatim: «vale pues despliega agentes en herdr para que terminen de trabajar todas las tareas que faltan.»
+
+1. Read the issue with its comments (decisions p3rkins took are in its latest comments and bind you), the specs it links, and the repo's AGENTS.md.
+2. Worktree: some tickets already have work on a branch, whose last `wip:` commit (and TASK.md, if any) records the critic's open failures: assay#7 → agent/python-preset, assay#10 → agent/scala-preset, assay#16 → agent/assay-collect, nixos-config#64 → agent/assay-hefesto-guard, nixos-config#65 → agent/assay-templates. If yours is one, find its worktree with `grove wt ls`, cd there, merge origin/main in and continue from those failures. Otherwise `grove wt new agent/<topic>` from the repo's main checkout.
+3. Any decision not already taken by p3rkins: take it yourself with your recommendation, without waiting, and record it in the commit message and the PR.
+4. Follow ~/git/CLAUDE.md to the end, including "Finishing a change" (critic, then one recheck). Commit and push. Open a pull request whose body says "Closes https://github.com/eff3ct0/assay/issues/7"; never merge it. If a failure stays open after the recheck, record it in a commit on the branch and in the PR as an open decision.
+5. Note from the orchestrator, verbatim, for every critic or subagent that runs scripts: «Nota del orquestador, por un incidente de hoy (un crítico borró /run/user/1000): cuando lances un crítico o cualquier subagente que ejecute scripts, pon en su brief estos límites: scripts con set -euo pipefail; toda ruta que se borre o cambie de permisos usa ${VAR:?} y está dentro de un directorio creado con mktemp -d; nada de rm ni chmod -R sobre una ruta calculada sin comprobar antes que empieza por ese directorio. Tú también, y sigue con lo tuyo.»
+6. Stay on this ticket: other agents work the other tickets of the map in parallel. Talk to p3rkins in Spanish.
+```
+
+The maintainer's latest decision on the issue (2026-12-02), verbatim:
+
+> Decision by the maintainer (2026-12-02), on the open point the last review left: keep Vulture's exact command and
+> normal confidence. A stock `uv init --lib` scaffold is not called green until it carries a minimal test that uses
+> `hello`; the preset does not special-case `hello` nor edit generated sources. R1 and R2 from the last review remain
+> to fix.
+
+R1 and R2, as the last recheck recorded them in commit 4e38731:
+
+> R1: Dropping a preset requirement attempts to remove a dependency inherited through include-group from the user's
+> dev group. uv refuses and the update stays at v1. Leave the user's included group alone.
+>
+> R2: Reapplying an up-to-date preset rejects a valid TOML multiline requirement with a trailing newline, although uv
+> resolves it. No-op application should preserve the user's manifest syntax.
+
+The previous round's request, verbatim:
+
 ```text
 Retoma Assay #7 en tu worktree, sin abrir PR ni mergear. Informe completo y reproducciones del primer crítico: /tmp/tmp.8GBMlaVWra/review.md. Veredicto recibido literalmente:
 Crítico independiente assay #7, f0155c4: NO integrar. Done: falla; Resume: pasa; Verbatim: falla (TASK.md conserva el encargo anterior, no el actual); Differential: falla. Con uv real, la primera aplicación puede registrar v1 sin pytest y la actualización pierde un límite <9 del usuario. La biblioteca recién creada falla en Vulture; la cobertura vacía produce XML inválido si la ruta contiene &. El preset Bash también confunde un nombre literal con una sección. TLA pasó 6/6 en ambas revisiones; cinco checks Python pasaron sin red. Informe y pruebas: /tmp/tmp.8GBMlaVWra/review.md
@@ -93,9 +125,13 @@ Issue #7 is the specification; it links eff3ct0/nixos-config#58, #50, #52, #54 a
   pyproject.toml, `[coverage:*]` in setup.cfg or tox.ini: the preset writes no file of its own, shows the preset's
   file (or its change between versions) and exits 1. `.ruff.toml` is ruff's other file of the same format.
 
-- Vulture at its default confidence rejects the stock `uv init --lib` scaffold because `hello()` is unused. A separate
-  tested scaffold passes `devenv test`. This does not satisfy the issue's unmodified-scaffold criterion; keep it open
-  for a scope decision. Recommendation: keep the command and require a minimal test for the scaffold.
+- Vulture at its default confidence rejects the stock `uv init --lib` scaffold because `hello()` is unused. Decided by
+  the maintainer: the command stays, and the scaffold is green once it has a minimal test that uses `hello`
+  (`test/devenv/python.bats` proves both).
+- R1: a dependency the project has only through a group its dev group includes is never removed: `uv remove --dev`
+  cannot reach it. One it also has directly is removed from the dev group, the included group left alone.
+- R2: a requirement's whitespace, a TOML multiline string's newlines included, reads as one space with its ends
+  trimmed, as uv reads it; the manifest is never rewritten when nothing changes.
 - deptry colours its output even into a file: `assay-deptry` passes `--no-ansi`.
 - Hypothesis writes `.hypothesis/constants/` whatever the profile; the `ci` profile keeps no `.hypothesis/examples`.
 - The devenv fixtures commit with `--no-verify` (commit_all): the consumer's pre-commit hook runs the fast checks, and a
@@ -103,11 +139,7 @@ Issue #7 is the specification; it links eff3ct0/nixos-config#58, #50, #52, #54 a
 
 ## Remaining steps
 
-After the first independent review, Assay leaves uv, sync and venv setup to the project or template. Section metadata
-is structural, not inferred from filenames. Empty coverage has no source paths. For Python dev requirements, Assay
-passes compatible direct version intersections to uv without losing existing extras; ambiguous requirements are left
-for manual resolution, and a required marker-only dependency blocks adoption before writing the record.
-
-Run the shared differential fixtures, the focused regressions, `nix flake check` and `devenv test`. The orchestrator
-owns the single independent recheck and any PR; report the pushed branch to `t32` and stop. The base includes PR #27:
-its TLA check and `--list` markers are retained. Remove this file only after the last critic passes.
+Merged origin/main (assay measure, the uv sync option). R1 and R2 are fixed with stub regressions in
+`test/preset-python.bats` and checked against real uv. Left: run `nix flake check` and `devenv test`, push, the critic
+and its one recheck, then the pull request ("Closes https://github.com/eff3ct0/assay/issues/7"), never merged. Remove
+this file only after the last critic passes.

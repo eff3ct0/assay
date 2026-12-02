@@ -1601,7 +1601,9 @@ read_dependencies() {
 	done <"$file" >"$3"
 }
 
-# project_dependencies <out>: rows of origin, normalized name and original requirement, tab-separated.
+# project_dependencies <out>: rows of origin (direct, included through an include-group of the dev group, or legacy
+# for [tool.uv] dev-dependencies), normalized name and requirement, tab-separated. A requirement's runs of whitespace,
+# a TOML multiline string's newlines included, read as one space, and its ends trimmed.
 project_dependencies() {
 	local json origin spec specs
 	tmp_file specs
@@ -1619,7 +1621,9 @@ project_dependencies() {
 				end;
 			(requirements(."dependency-groups" // {}; "dev"; "direct"; []),
 			 ((.tool?.uv?."dev-dependencies"? // [])[] | ["legacy", .]))
-			| if .[1] | test("[\r\n]") then error("multiline requirement") else join("\t") end' \
+			# uv reads a requirement with its whitespace, newlines and tabs included, as PEP 508 does.
+			| .[1] |= (gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; ""))
+			| join("\t")' \
 			<<<"$json" >"$specs" || die "cannot read the development dependencies in $manifest"
 		;;
 	esac
@@ -1663,7 +1667,7 @@ declare -A plan_add=() plan_remove=() plan_lines=()
 # and never removed. Dies when the package manager or its manifest is missing, and something is to change.
 plan_dependencies() {
 	local lang=$1 from to theirs base present name spec check origin existing combined
-	local -A have=() before=() declared=() unconditional=() sources=() multiple=()
+	local -A have=() before=() declared=() unconditional=() sources=() multiple=() removable=()
 	preset_manager "$lang"
 	[ -n "$manager" ] || return 0
 	preset_span "$lang"
@@ -1681,6 +1685,8 @@ plan_dependencies() {
 	while IFS=$'\t' read -r origin name existing; do
 		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
 		have[$name]=$existing sources[$name]=$origin
+		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes.
+		if [ "$origin" != included ]; then removable[$name]=1; fi
 		if [[ $existing != *';'* ]]; then unconditional[$name]=1; fi
 	done <"$present"
 	while IFS=$'\t' read -r name spec check; do before[$name]=$spec; done <"$base"
@@ -1708,7 +1714,7 @@ plan_dependencies() {
 		fi
 	done <"$theirs"
 	while IFS=$'\t' read -r name spec check; do
-		if [ -n "${declared[$name]:-}" ] || [ -n "$check" ] || [ -z "${have[$name]:-}" ]; then continue; fi
+		if [ -n "${declared[$name]:-}" ] || [ -n "$check" ] || [ -z "${removable[$name]:-}" ]; then continue; fi
 		dependency_name "$spec"
 		plan_remove[$lang]+=$dep_raw$'\n'
 		plan_lines[$lang]+="removed dependency $dep_raw"$'\n'

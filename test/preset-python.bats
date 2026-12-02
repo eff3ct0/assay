@@ -176,6 +176,60 @@ EOF
 	holds "$UV_STUB_CALLS" 'add --dev coverage'
 }
 
+@test "a dependency a later version drops is left alone when the project has it only through an included group" {
+	python_repo
+	"$assay" preset >/dev/null
+	UV_STUB_CALLS=/dev/null uv remove --dev deptry
+	sed -i '/^dev = \[$/a\    { include-group = "lint" },' pyproject.toml
+	printf '%s\n' 'lint = ["deptry"]' >>pyproject.toml
+	cp pyproject.toml "$T/before"
+	python_version_2 pytest coverage hypothesis
+	: >"$UV_STUB_CALLS"
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'wrote .assay-preset.json'
+	[ ! -s "$UV_STUB_CALLS" ]
+	cmp "$T/before" pyproject.toml
+	holds .assay-preset.json '{' '  "python": 2' '}'
+}
+
+@test "a dependency the project has both directly and through an included group is removed from the dev group only" {
+	python_repo
+	"$assay" preset >/dev/null
+	sed -i '/^dev = \[$/a\    { include-group = "lint" },' pyproject.toml
+	printf '%s\n' 'lint = ["deptry"]' >>pyproject.toml
+	python_version_2 pytest coverage hypothesis
+	: >"$UV_STUB_CALLS"
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'removed dependency deptry' 'wrote .assay-preset.json'
+	holds "$UV_STUB_CALLS" 'remove --dev deptry'
+	grep -qx 'lint = \["deptry"\]' pyproject.toml
+}
+
+@test "a requirement written as a TOML multiline string is read as uv reads it, and the manifest is left as written" {
+	python_repo
+	"$assay" preset >/dev/null
+	UV_STUB_CALLS=/dev/null uv remove --dev pytest
+	sed -i '/^dev = \[$/a\    """pytest\n>=8\n""",' pyproject.toml
+	cp pyproject.toml "$T/before"
+	: >"$UV_STUB_CALLS"
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is "python's preset 1: up to date"
+	[ ! -s "$UV_STUB_CALLS" ]
+	cmp "$T/before" pyproject.toml
+	python_version_2 'pytest>=7' coverage hypothesis deptry
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'upgraded dependency pytest>=8,>=7' 'wrote .assay-preset.json'
+	holds "$UV_STUB_CALLS" 'add --dev pytest>=8,>=7'
+}
+
 @test "a tool configured in pyproject.toml keeps its section: no file of the preset's beside it, its content shown" {
 	python_repo
 	printf '%s\n' '' '[tool.ruff.lint]' 'select = ["E"]' '' '[tool.pyright]' 'typeCheckingMode = "basic"' >>pyproject.toml
