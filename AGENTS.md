@@ -57,7 +57,7 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   from the repo root.
 - From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH (and
   diff-cover for a check with `coverage`, ast-grep and yq for the `ast-grep` check and `assay rule new`, python3 with
-  jsonschema, sqlite3 and flock for `assay collect`). The file has the shape `devenv/module.nix` writes;
+  jsonschema for `assay collect`, flock for the hits log's lock). The file has the shape `devenv/module.nix` writes;
   `test/helpers.bash` builds one by hand.
 - One built-in check alone: `assay builtin <check>` (its `exec`); a change's new code as JSON: `assay new-code`; the
   analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`; an ast-grep rule's scaffold:
