@@ -565,9 +565,10 @@ END {
     for (k = 1; k <= depth; k++) if (ns[k] != "") prefix = prefix ns[k] "."
     if (substr(name, 1, 7) == "_root_.") { name = substr(name, 8); prefix = "" }
     full = prefix name
-    # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration.
+    # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration
+    # or command. A # stops it only as one of Lean's commands (#eval, #check, …), not as a prefix notation (#s).
     stop = length(out) + 1
-    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|#[a-z_]+|@\[)( |$)/)) stop = RSTART
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|#(eval!?|check|check_failure|print|reduce|synth|exit|guard|guard_expr|guard_msgs|help|where|version|simp|conv|norm_num|find|lint|time)|@\[)( |$)/)) stop = RSTART
     p = index(out, ":=")
     if (p > 0 && p < stop) stop = p
     else { p = index(out, "\001"); if (p > 0 && p < stop) stop = p }

@@ -397,3 +397,25 @@ LEAN
 	echo "$output"
 	[[ ${lines[1]} == "ok   demo "* ]]
 }
+
+@test "a # ends a statement only as a command: a prefix notation's change is listed, #eval after an equation-style theorem is not" {
+	statements
+	cat >lean/Proofs/Hash.lean <<'LEAN'
+prefix:max "#" => List.length
+
+theorem len_le (s t : List Nat) (h : #s ≤ #t) : #s ≤ #t := h
+
+theorem eqn : ∀ n : Nat, n * 0 = 0
+  | 0 => rfl
+  | _ + 1 => rfl
+
+#eval let x := 1; x
+LEAN
+	git add lean
+	git commit --quiet -m hash
+	sed -i 's/^  | _ + 1 => rfl$/  | _ + 1 => by simp/; s/: #s ≤ #t := h$/: #s ≤ #t + 1 := Nat.le_succ_of_le h/' lean/Proofs/Hash.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Hash.len_le" ]
+	[[ ${lines[2]} == "ok   demo "* ]]
+}

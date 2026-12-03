@@ -96,7 +96,16 @@ Steps:
       `#` notation (Mathlib's `#s` for `Finset.card`): `: #s ≤ #t` reads as `:`, so a change after the `#` goes
       unreported. Open decision for p3rkins (recorded in the branch's last commit and in the PR); TASK.md stays until
       it is settled.
-- [ ] p3rkins's decision on the `#` stop: drop `#[a-z_]+` from the stop list, or stop at `#` only on the command names
-      (`#eval`, `#check`, `#print`, …); then a critic on that change.
-- [ ] Merge `origin/main` again (#52 and #50 landed after ee6b56d; AGENTS.md conflicts; Scala's `--list`
-      expectations likely need `lean (off)`), in the same round as the `#` stop, before its critic.
+- [x] p3rkins's decision on the `#` stop, see the third round.
+
+## Third round
+
+p3rkins, verbatim: «ok, limita la parada de # a los comandos y fusiona main»
+
+The PR is still not merged by this round (the orchestrator's brief: "Do not merge it").
+
+- [x] Stop at `#` only on Lean's command names (`#eval`, `#check`, `#print`, …), with a test: a statement with a prefix
+      `#` notation (`#s ≤ #t`) changed is listed; an equation-style theorem before `#eval let x := …` is not.
+- [ ] Merge `origin/main` (#52 and #50 landed after ee6b56d; AGENTS.md conflicts; Scala's `--list` expectations
+      likely need `lean (off)`).
+- [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.
