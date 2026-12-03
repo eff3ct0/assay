@@ -5,18 +5,19 @@ and global git hooks: a bash CLI, with jq, awk and yq (`assay.sh`: `assay check`
 that are its own code as `assay builtin <check>` (with the advisory comparison the languages' `osv-scanner` checks run,
 `assay builtin osv-scanner`), `assay findings` over qlty, `assay new-code`, `assay rule new`, which
 scaffolds an ast-grep rule, and the machine-level `assay guard` and `assay git-hook`, which read a rule list and match
-command rules with ast-grep), each language's preset, every version of it (`preset/<language>/<version>/` and its
-development dependencies, `<version>.dependencies`, which `preset/README.md` explains; today bash's and Python's), the
-devenv module repos import (`devenv/`, the built-in checks in `devenv/defaults.nix`),
-the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills agents load (`skills/`, `assay-rule` and
-`assay-property`),
-and a Nix flake (`nix/`) with the CLI's package, the `findings` check's tools, qlty and radarlint, each pinned on
-purpose, the home-manager module that holds a machine's rule list and installs the skills (`nix/home-manager.nix`) and
-the check builder that tests a rule list (`nix/rules-check.nix`, running `nix/rules-check.sh`). `README.md` says how a
-repo and a machine use it, `docs/adoption.md` how an existing repo adopts it, and `GLOSSARY.md` holds the vocabulary.
-assay adopts itself: its `devenv.yaml` imports its own module by path (`imports: [ ./devenv ]`), so each change is
-checked by the version it ships, and it carries bash's preset (`.shellcheckrc`, `.assay-preset.json`). Each change
-implements one of this repo's GitHub issues: read it, and the specifications it links, before changing behaviour.
+command rules with ast-grep, and `assay collect`, the nightly collector, in Python under `collector/`, which fills the
+SQLite database of `schema/collect.sql` that `dashboard.json`, a Grafana dashboard, charts), each language's preset,
+every version of it (`preset/<language>/<version>/` and its development dependencies, `<version>.dependencies`, which
+`preset/README.md` explains; today bash's, Python's and Scala's), the devenv module repos import (`devenv/`, the
+built-in checks in `devenv/defaults.nix`), the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills
+agents load (`skills/`, `assay-rule` and `assay-property`), and a Nix flake (`nix/`) with the CLI's package, the
+`findings` check's tools, qlty and radarlint, each pinned on purpose, the home-manager module that holds a machine's
+rule list and installs the skills (`nix/home-manager.nix`) and the check builder that tests a rule list
+(`nix/rules-check.nix`, running `nix/rules-check.sh`). `README.md` says how a repo and a machine use it,
+`docs/adoption.md` how an existing repo adopts it, and `GLOSSARY.md` holds the vocabulary. assay adopts itself: its
+`devenv.yaml` imports its own module by path (`imports: [ ./devenv ]`), so each change is checked by the version it
+ships, and it carries bash's preset (`.shellcheckrc`, `.assay-preset.json`). Each change implements one of this repo's
+GitHub issues: read it, and the specifications it links, before changing behaviour.
 
 ## Related repos
 
@@ -44,6 +45,10 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
     `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
     The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
     (qlty, jscpd and scc; xmlstarlet reads Cobertura coverage);
+  - Grafana readers, through `schema/collect.sql` and `dashboard.json` (SQLite datasource); the machine-level
+    `assay collect` reads Grove checkouts and moves the hits log's lines into the database, cutting them from the log
+    under the `flock` its writers hold. Home Manager configures its nightly user timer with
+    `programs.assay.collect.{database,root,owners}`;
   - snapshot metrics consumers, through the JSON and exit codes of `assay measure` and its versioned contract,
     `schema/measure.json` (installed as `share/assay/schema/measure.json` in the Nix package);
   - home-manager configurations, through the package, `homeManagerModules.default` and `lib.rulesCheck`. They rely on
@@ -63,7 +68,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   outside it (plain `assay check`, or `nix run . -- check` here), which re-executes itself through `devenv shell`
   from the repo root.
 - From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH;
-  diff-cover for a check with `coverage`, and ast-grep and yq for the `ast-grep` check and `assay rule new`.
+  diff-cover for a check with `coverage`, and ast-grep and yq for the `ast-grep` check and `assay rule new`;
+  python3 with jsonschema for `assay collect`, and flock for the hits log's lock.
   Python's `assay preset` also uses yq for TOML and uv when dependencies change. The config has the shape
   `devenv/module.nix` writes; `test/helpers.bash` builds one by hand.
 - One built-in check alone: `assay builtin <check>` (its `exec`), and the advisories on the change in lockfiles:
@@ -71,6 +77,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   `assay new-code`; the analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`;
   an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.
+- Collection: `assay collect --db FILE` runs outside devenv. See [nightly collection](README.md#nightly-collection)
+  for owner selection, the hits log's retention and datasource setup.
 - Snapshot metrics: `devenv shell -- assay measure` in an adopted repo or a directory extracted with `git archive`.
   It needs no base; see [the JSON contract and exit codes](README.md#assay-measure).
 - The guard and the git hooks, from anywhere: `echo '<hook event>' | assay guard --rules <file>` and
@@ -114,6 +122,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   repos that turn the `lean` check on, come from assay's own `devenv.nix` for the `bats` check. The fixture's own host
   test, `test/fixtures/lean/test/version.bats`, runs in the `bats` check like any other. New behaviour gets a test
   there.
+- Collector regressions: `nix develop -c bats test/collect.bats test/hits.bats` uses disposable Grove checkouts,
+  local remotes, a synthetic hits log and scratch SQLite databases.
 - Snapshot metrics: `nix develop -c bats test/measure.bats` for the CLI and schema against synthetic archives, and
   `nix develop -c bats -f 'measure:' test/devenv/defaults.bats` for archived Nix and Bash fixtures in real devenv.
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working

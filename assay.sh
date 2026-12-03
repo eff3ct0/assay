@@ -7,7 +7,7 @@
 # shellcheck disable=SC2310
 set -euo pipefail
 
-# The package sets assay_tools (git, jq, gawk, coreutils, ast-grep, yq) on the line before this script. assay's own
+# The package sets assay_tools (git, jq, gawk, coreutils, flock, ast-grep, yq) on the line before this script. assay's own
 # commands find them first; each check runs with the PATH assay was called with, so it sees the devenv's tools, not
 # assay's.
 caller_path=$PATH
@@ -41,6 +41,7 @@ usage: assay check [--fast] [--base <rev>] [<check>...]    run the repo's checks
        assay builtin osv-scanner [--base <rev>] <lockfile>...  the advisory comparison, shared by language checks
        assay findings [--base <rev>] [--sarif]             the analyzer's findings on the change
        assay measure                                       the tree's snapshot metrics, as JSON
+       assay collect --db <file>                           collect the configured owners' metrics
        assay new-code [--base <rev>]                       the change's new code, as JSON
        assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]
                                                            scaffold an ast-grep rule and its tests
@@ -134,7 +135,12 @@ log_hit() {
       {v: 1, time: (now | todate), source: $source, repo: ($repo | text_or_null), agent: ($agent | text_or_null)}
       + ('"$filter"')') &&
 			mkdir -p "$(dirname "$ASSAY_HITS_LOG")" &&
-			printf '%s\n' "$line" >>"$ASSAY_HITS_LOG"
+			# The line is written holding flock on the log itself: lines never interleave however long, and
+			# `assay collect` takes the same lock to cut what it imported. Without flock, an unlocked append.
+			{
+				if command -v flock >/dev/null; then flock -x -w 10 8; fi &&
+					printf '%s\n' "$line" >&8
+			} 8>>"$ASSAY_HITS_LOG"
 	} 2>/dev/null || true
 }
 
@@ -4193,12 +4199,6 @@ cmd_git_hook() {
 	esac
 }
 
-# not_yet <command> <usage>: a subcommand a later version implements.
-not_yet() {
-	echo "usage: assay $1 $2" >&2
-	die "$1 is not implemented yet"
-}
-
 main() {
 	[ $# -ge 1 ] || usage
 	case $1 in
@@ -4238,6 +4238,16 @@ main() {
 		cmd_rule "$@"
 		;;
 	# The machine-level subcommands run outside any devenv and never delegate.
+	collect)
+		shift
+		local dir
+		dir=$(realpath "${BASH_SOURCE[0]}")
+		dir=${dir%/*}
+		export ASSAY_SCHEMA=${assay_schema:-$dir/schema}
+		local -a priority=(nice -n 10)
+		if command -v ionice >/dev/null; then priority+=(ionice -c 3); fi
+		exec "${priority[@]}" "${assay_python:-python3}" "${assay_collect:-$dir/collector/main.py}" "$@"
+		;;
 	guard)
 		shift
 		cmd_guard "$@"
@@ -4246,7 +4256,6 @@ main() {
 		shift
 		cmd_git_hook "$@"
 		;;
-	collect) not_yet collect "--db <file>    the nightly collector" ;;
 	-h | --help | help)
 		usage_text
 		finish 0
