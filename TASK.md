@@ -91,4 +91,10 @@ Steps:
 - [x] The parser (`statements_awk` in `assay.sh`) and its tests in `test/lean.bats`; the docs that describe it.
 - [x] Merge `origin/main` (conflicts in AGENTS.md, README.md, assay.sh, test/defaults/python.json).
 - [x] The `lake comparator` issue: https://github.com/eff3ct0/assay/issues/55.
-- [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.
+- [x] Critic (at 92ebc7d): pass on all four checks, two minor over-reports; fixed in 0a082e3.
+- [x] Recheck (at 0a082e3): fail. Both findings fixed, but the fix's stop on `#[a-z_]+` cuts a statement at a prefix
+      `#` notation (Mathlib's `#s` for `Finset.card`): `: #s ≤ #t` reads as `:`, so a change after the `#` goes
+      unreported. Open decision for p3rkins (recorded in the branch's last commit and in the PR); TASK.md stays until
+      it is settled.
+- [ ] p3rkins's decision on the `#` stop: drop `#[a-z_]+` from the stop list, or stop at `#` only on the command names
+      (`#eval`, `#check`, `#print`, …); then a critic on that change.
