@@ -90,5 +90,5 @@ Steps:
 
 - [x] The parser (`statements_awk` in `assay.sh`) and its tests in `test/lean.bats`; the docs that describe it.
 - [x] Merge `origin/main` (conflicts in AGENTS.md, README.md, assay.sh, test/defaults/python.json).
-- [ ] The `lake comparator` issue.
+- [x] The `lake comparator` issue: https://github.com/eff3ct0/assay/issues/55.
 - [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.
