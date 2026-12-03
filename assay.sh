@@ -38,6 +38,7 @@ usage: assay check [--fast] [--base <rev>] [<check>...]    run the repo's checks
        assay builtin findings [--base <rev>]
        assay builtin tla
        assay builtin lean
+       assay builtin osv-scanner [--base <rev>] <lockfile>...  the advisory comparison, shared by language checks
        assay findings [--base <rev>] [--sarif]             the analyzer's findings on the change
        assay measure                                       the tree's snapshot metrics, as JSON
        assay new-code [--base <rev>]                       the change's new code, as JSON
@@ -1181,6 +1182,96 @@ builtin_suppressions() {
 	esac
 }
 
+# osv-scanner: the advisories on the dependency versions the change adds or changes, in the lockfiles given (paths
+# from the repo root), which the languages' osv-scanner checks run. The advisory database changes without the code,
+# so the check holds on the change: one osv-scanner run scans each lockfile as the working tree has it and its copy at
+# the base, which keeps the file's name (osv-scanner picks its parser by name), and an advisory (with its aliases) is
+# new when the base's copy has none of its ids on the same package version (ecosystem, name, version). A lockfile the
+# working tree lacks has nothing to check; one the base lacks makes all of its advisories new. Advisories on untouched
+# dependencies reach the user through GitHub's Dependabot, not assay.
+IFS= read -r -d '' osv_jq <<'JQ' || true
+def key: "\(.package.ecosystem)\u0000\(.package.name)\u0000\(.package.version)";
+def lower: ascii_downcase;
+(reduce (.results // [])[] as $r ({}; .[$r.source.path] += ($r.packages // []))) as $by
+| [$pairs[] as $p
+  | ([($by[$p.base] // [])[] | key as $k | (.vulnerabilities // [])[] | "\($k)\u0000\(.id)"] | INDEX(.)) as $seen
+  | ($by[$p.current] // [])[] as $pkg
+  | ($pkg | key) as $k
+  | ($pkg.groups // [])[] as $g
+  | select(all($g.ids[]; $seen["\($k)\u0000\(.)"] == null))
+  | [($pkg.vulnerabilities // [])[] | select(.id as $id | $g.ids | index($id))] as $vulns
+  | ([$vulns[] | .summary // empty | select(. != "")] | first // "no summary") as $summary
+  | ([$vulns[] | (.affected // [])[] | select((.package.name // "" | lower) == ($pkg.package.name | lower))
+      | (.ranges // [])[] | (.events // [])[] | .fixed // empty] | unique) as $fixed
+  | "\($p.lockfile): \($pkg.package.name) \($pkg.package.version) (\($pkg.package.ecosystem)): \($g.ids | join(", ")):"
+    + " \($summary)\(if $fixed == [] then "" else "; fixed in \($fixed | join(", "))" end)"]
+| unique[]
+JQ
+builtin_osv_scanner() {
+	local copies json log pairs lockfile current copy kind i=0 rc=0 found count base_arg_count
+	local -a lockfiles=() args=()
+	while [ $# -gt 0 ]; do
+		if parse_base_arg "$@"; then
+			shift "$base_arg_count"
+			continue
+		fi
+		case $1 in
+		-*) usage_error "osv-scanner: unknown option '$1'" ;;
+		/*) usage_error "osv-scanner: a lockfile is a path from the repo root, not '$1'" ;;
+		*) lockfiles+=("${1#./}") ;;
+		esac
+		shift
+	done
+	validate_base_option
+	[ ${#lockfiles[@]} -gt 0 ] || usage_error "osv-scanner needs the lockfiles to scan"
+	find_repo
+	resolve_base
+	if ! command -v osv-scanner >/dev/null; then
+		echo "assay: cannot find osv-scanner on the PATH" >&2
+		finish 127
+	fi
+	tmp_file copies -d
+	copies=$(realpath -- "$copies") || die "cannot find the temporary directory"
+	tmp_file json
+	tmp_file log
+	tmp_file pairs
+	for lockfile in "${lockfiles[@]}"; do
+		current=$root/$lockfile
+		[ -f "$current" ] || continue
+		args+=(-L "$current")
+		copy=
+		kind=$(git cat-file -t "$base_sha:$lockfile" 2>/dev/null) || kind=
+		if [ "$kind" = blob ]; then
+			i=$((i + 1))
+			mkdir -- "$copies/$i" || die "cannot create $copies/$i"
+			copy=$copies/$i/${lockfile##*/}
+			git cat-file blob "$base_sha:$lockfile" >"$copy" || die "cannot read $lockfile at the base"
+			args+=(-L "$copy")
+		fi
+		jq -nc --arg lockfile "$lockfile" --arg current "$current" --arg base "$copy" \
+			'{lockfile: $lockfile, current: $current, base: $base}' >>"$pairs" || die "cannot list the lockfiles"
+	done
+	[ ${#args[@]} -gt 0 ] || finish 0
+	osv-scanner scan source --format json "${args[@]}" >"$json" 2>"$log" </dev/null || rc=$?
+	case $rc in
+	0 | 1) ;;
+	# No package in any lockfile.
+	128) finish 0 ;;
+	*)
+		cat -- "$log" >&2
+		die "osv-scanner failed (exit $rc)"
+		;;
+	esac
+	found=$(jq -r --slurpfile pairs "$pairs" "$osv_jq" "$json") || die "cannot read osv-scanner's report"
+	[ -n "$found" ] || finish 0
+	printf '%s\n' "$found"
+	count=$(wc -l <<<"$found")
+	if [ "$count" -eq 1 ]; then echo -n "1 advisory"; else echo -n "$count advisories"; fi
+	echo " on dependency versions this change adds or changes: move each package to a version that fixes it, or" \
+		"leave it out of the change; an advisory that does not apply goes in osv-scanner.toml, with its reason."
+	finish 1
+}
+
 # Presets: the configuration files a language's default checks need in a repo. assay holds every version of each
 # language's preset, under preset/<language>/<version>/ (the files at the paths they take in the repo); its highest
 # version is the one the repo pins. `assay preset` writes it into the repo, which owns the files from then on, and
@@ -1215,13 +1306,28 @@ preset_pinned() {
 }
 
 # preset_applies <language>: whether the language's preset applies to the repo (the current directory, its root),
-# with applies_why set to what makes it apply. bash's applies once the repo tracks a shell script.
+# with applies_why set to what makes it apply. bash's applies once the repo tracks a shell script; python's once
+# pyproject.toml is at the root.
 applies_why=
 preset_applies() {
 	case $1 in
 	bash) has_shell_script ;;
+	python)
+		sees_file pyproject.toml || return 1
+		applies_why="the repo has pyproject.toml"
+		;;
 	*) return 1 ;;
 	esac
+}
+
+# sees_file <path>: a file at the path, from the root, that git sees in the working tree (tracked, or untracked and
+# not ignored), as a check's `requires` finds one.
+sees_file() {
+	local list
+	tmp_file list
+	git ls-files -z --cached --others --exclude-standard -- ":(top,literal)$1" >"$list" ||
+		die "cannot look for $1 in the working tree"
+	[ -s "$list" ] && [ -f "$1" ]
 }
 
 # has_shell_script: the repo tracks a shell script that is in the working tree, as shfmt -f finds them (by extension
@@ -1334,16 +1440,49 @@ builtin_preset() {
 	finish 1
 }
 
-# preset_others <language> <file>: sets others to the other files the tool of a preset file reads in its place, in
-# the tool's order. When the repo has one and not the preset's file, that one is the tool's: the preset writes no file
-# of its own beside it, which would silently replace it, and merges into it and shows it as it would its own file
-# (each has the preset file's format). shellcheck reads shellcheckrc where a directory has no .shellcheckrc.
-others=()
-preset_others() {
-	others=()
+# preset_reads <language> <file>: sets reads to where the tool of a preset file reads its configuration, in the
+# tool's order, and section_reads to explicit (file, section) pairs checked after the alternate files.
+reads=()
+section_reads=()
+preset_reads() {
+	section_reads=()
 	case $1/$2 in
-	bash/.shellcheckrc) others=(shellcheckrc) ;;
+	bash/.shellcheckrc) reads=(.shellcheckrc shellcheckrc) ;;
+	python/ruff.toml)
+		reads=(.ruff.toml ruff.toml)
+		section_reads=(pyproject.toml tool.ruff)
+		;;
+	python/pyrightconfig.json)
+		reads=(pyrightconfig.json)
+		section_reads=(pyproject.toml tool.pyright)
+		;;
+	# coverage.py reads the first of these that configures it.
+	python/.coveragerc)
+		reads=(.coveragerc)
+		section_reads=(setup.cfg 'coverage:*' tox.ini 'coverage:*' pyproject.toml tool.coverage)
+		;;
+	*) reads=("$2") ;;
 	esac
+}
+
+# has_section <file> <section>: the repo has a TOML table or a family of INI sections.
+has_section() {
+	local file=$1 section=$2 json found
+	[ -f "$file" ] || return 1
+	if [[ $section == *:\* ]]; then
+		grep -q "^[[:space:]]*\[${section%\*}" -- "$file"
+		return
+	fi
+	toml_json json "$file"
+	found=$(jq -r --arg s "$section" '(try getpath($s | split(".")) catch null) != null' <<<"$json") ||
+		die "cannot read $file"
+	[ "$found" = true ]
+}
+
+# toml_json <var> <file>: a TOML file as JSON, in <var>. Dies when yq cannot read it.
+toml_json() {
+	local -n toml_var=$1
+	toml_var=$(yq -p toml -o json . "$2" 2>&1) || die "cannot read $2 as TOML: ${toml_var//$'\n'/ }"
 }
 
 # preset_files <dir>: the files under a version's directory, relative to it, NUL-terminated, in byte order.
@@ -1364,30 +1503,33 @@ same_content() {
 	[ "$a" = "$b" ]
 }
 
-# What `assay preset` did, filled by apply_preset: a line per file it wrote, merged or kept; the diffs of the kept
-# files that differ from the preset; the last lines, saying what is left to do; whether a version it recorded changed.
+# What `assay preset` did: lines for files, kept sections and dependency changes; diffs and instructions for manual
+# changes; whether a recorded preset version changed.
 preset_lines=()
 preset_shown=
 preset_todo=()
 record_changed=0
 
-# apply_preset <language>: the language's pinned preset into the repo (the current directory, its root), file by
-# file, and its version into recorded. A file the repo lacks is written. With no version recorded (an adoption), a file
-# the repo has is kept, and shown against the preset when they differ. With an older version recorded, the repo's file
-# is merged three ways (git merge-file): the base is the recorded version's file, theirs the pinned one's, ours the
+# preset_diff <old> <new> <scratch> <description>: print only the hunks of a known difference.
+preset_diff() {
+	local rc=0
+	git -c core.quotePath=false diff --no-index --no-color --no-ext-diff --no-textconv -U3 -- "$1" "$2" \
+		>"$3" || rc=$?
+	[ "$rc" -eq 1 ] || die "cannot compare $4 (git diff exit $rc)"
+	awk '/^@@/ { on = 1 } on' "$3" || die "cannot read the comparison of $4"
+}
+
+# apply_preset <language>: apply the pinned files from the repo root and update the in-memory version record. A
+# missing file is written. On adoption, an existing file is kept and shown against the preset if they differ.
+# A section in another format is kept and shown the preset's contents or the changes to them. With an older version,
+# a file is merged three ways (git merge-file): the base is the recorded version's file, theirs the pinned one's, ours the
 # repo's; a conflict leaves its markers in the file, and every later run reports them until they are resolved. The
 # version is recorded whatever the outcome, so that a conflict once resolved, or a kept file once extended, is not
 # merged again.
 apply_preset() {
-	local lang=$1 from=${recorded[$1]:-} to f target other theirs base merged files diff rc todo changed=0
-	preset_pinned "$lang"
-	to=$pinned
-	if [ -n "$from" ] && [ "$from" -gt "$to" ]; then
-		die "$record_file records $lang's preset $from, newer than this assay's $to: update assay (devenv update assay)"
-	fi
-	if [ -n "$from" ] && [ ! -d "$presets/$lang/$from" ]; then
-		die "$record_file records $lang's preset $from, which this assay does not hold"
-	fi
+	local lang=$1 from to f target entry i kept_section theirs base merged files diff rc todo changed=0
+	preset_span "$lang"
+	from=$span_from to=$span_to
 	tmp_file files
 	tmp_file merged
 	tmp_file diff
@@ -1396,14 +1538,44 @@ apply_preset() {
 	while IFS= read -r -d '' f; do
 		theirs=$presets/$lang/$to/$f
 		target=$f
-		if absent "$f"; then
-			preset_others "$lang" "$f"
-			for other in "${others[@]}"; do
-				if ! absent "$other"; then
-					target=$other
+		kept_section=
+		preset_reads "$lang" "$f"
+		for entry in "${reads[@]}"; do
+			if ! absent "$entry"; then
+				target=$entry
+				break
+			fi
+		done
+		if absent "$target"; then
+			for ((i = 0; i < ${#section_reads[@]}; i += 2)); do
+				if has_section "${section_reads[i]}" "${section_reads[i + 1]}"; then
+					kept_section="${section_reads[i]} [${section_reads[i + 1]}]"
 					break
 				fi
 			done
+		fi
+		if [ -n "$kept_section" ]; then
+			target=$kept_section
+			if [ "$from" = "$to" ]; then continue; fi
+			: >"$base"
+			if [ -n "$from" ] && [ -f "$presets/$lang/$from/$f" ]; then
+				cat -- "$presets/$lang/$from/$f" >"$base" || die "cannot read $lang's preset $from"
+			fi
+			if [ -n "$from" ] && same_content "$base" "$theirs"; then continue; fi
+			preset_lines+=("kept $target")
+			changed=1
+			todo="$target holds what $lang's preset puts in $f, which it therefore does not write:"
+			if [ -z "$from" ]; then
+				preset_shown+=$'\n'"--- $target, kept, against $lang's preset $to's $f (the + lines are the preset's)"$'\n'
+				preset_shown+=$(sed 's/^/+/' -- "$theirs") || die "cannot read $theirs"
+				preset_todo+=("$todo extend it by hand to hold what $f holds (the + lines above), in its own syntax")
+			else
+				preset_shown+=$'\n'"--- $f, from $lang's preset $from to $to, for $target (the + lines are $to's)"$'\n'
+				preset_shown+=$(preset_diff "$base" "$theirs" "$diff" "$lang's preset $from with $to") || finish 2
+				preset_todo+=("$todo make the change above to it by hand, in its own syntax")
+			fi
+			preset_shown+=$'\n'
+			continue
 		fi
 		if absent "$target"; then
 			if [[ $target == */* ]]; then mkdir -p -- "${target%/*}" || die "cannot create ${target%/*}"; fi
@@ -1417,12 +1589,8 @@ apply_preset() {
 			preset_lines+=("kept $target")
 			changed=1
 			if same_content "$target" "$theirs"; then continue; fi
-			rc=0
-			git -c core.quotePath=false diff --no-index --no-color --no-ext-diff --no-textconv -U3 -- "$target" "$theirs" \
-				>"$diff" || rc=$?
-			[ "$rc" -eq 1 ] || die "cannot compare $target with $lang's preset (git diff exit $rc)"
 			preset_shown+=$'\n'"--- $target, kept, against $lang's preset $to (the + lines are the preset's)"$'\n'
-			preset_shown+=$(awk '/^@@/ { on = 1 } on' "$diff") || die "cannot read the comparison of $target"
+			preset_shown+=$(preset_diff "$target" "$theirs" "$diff" "$target with $lang's preset") || finish 2
 			preset_shown+=$'\n'
 			todo="$target differs from $lang's preset $to: extend it by hand to hold what the preset holds (the + lines"
 			preset_todo+=("$todo above), keeping what the repo needs of its own")
@@ -1458,12 +1626,255 @@ apply_preset() {
 			preset_todo+=("$todo preset $from, >>>>>>> $lang's preset $to)")
 		fi
 	done <"$files"
+	if [ -n "${plan_lines[$lang]:-}" ]; then
+		mapfile -t -O "${#preset_lines[@]}" preset_lines <<<"${plan_lines[$lang]}"
+		changed=1
+	fi
 	if [ "$from" != "$to" ]; then
 		recorded[$lang]=$to
 		record_changed=1
 	elif [ "$changed" = 0 ]; then
 		preset_lines+=("$lang's preset $to: up to date")
 	fi
+}
+
+# preset_span <language>: sets span_from to the version of the language's preset the record holds (empty when it holds
+# none) and span_to to the pinned one. Dies when the record's is newer, or one assay does not hold.
+span_from=
+span_to=
+preset_span() {
+	span_from=${recorded[$1]:-}
+	preset_pinned "$1"
+	span_to=$pinned
+	if [ -n "$span_from" ] && [ "$span_from" -gt "$span_to" ]; then
+		die "$record_file records $1's preset $span_from, newer than this assay's $span_to: update assay" \
+			"(devenv update assay)"
+	fi
+	if [ -n "$span_from" ] && [ ! -d "$presets/$1/$span_from" ]; then
+		die "$record_file records $1's preset $span_from, which this assay does not hold"
+	fi
+}
+
+# Development dependencies. A version of a language's preset may declare the ones its default checks need, in
+# preset/<language>/<version>.dependencies: one per line, as the language's package manager adds it, followed by
+# "when <check> is on" for one that only that check needs; a line starting with # is a comment. `assay preset` adds
+# them to the project's manifest and lockfile with that package manager, never by editing a file itself.
+
+# preset_manager <language>: sets the manager (empty for languages without managed dependencies) and its manifest
+# and initialization command.
+manager=
+manifest=
+manager_init=
+preset_manager() {
+	case $1 in
+	python) manager=uv ;;
+	*) manager= ;;
+	esac
+	case $manager in
+	uv) manifest=pyproject.toml manager_init="uv init" ;;
+	*) manifest='' manager_init='' ;;
+	esac
+}
+
+# dependency_name <spec>: sets dep_raw to the package a spec names, as written, and dep_name to it normalized as the
+# package manager compares names (uv: PEP 503, lowercase with runs of - _ . as one -). Returns 1 when it names none.
+dep_raw=
+dep_name=
+dependency_name() {
+	case $manager in
+	uv)
+		local re='^([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?)'
+		[[ $1 =~ $re ]] || return 1
+		dep_raw=${BASH_REMATCH[1]}
+		dep_name=${dep_raw,,}
+		dep_name=${dep_name//[._]/-}
+		while [[ $dep_name == *--* ]]; do dep_name=${dep_name//--/-}; done
+		;;
+	esac
+}
+
+# read_dependencies <language> <version> <out>: the development dependencies a version of the language's preset
+# declares, in their order, as "<name>\t<spec>\t<check>" lines into <out>: the name normalized (dependency_name), the
+# check empty for one that holds whatever the checks. Nothing when the version declares none.
+read_dependencies() {
+	local file=$presets/$1/$2.dependencies line n=0 spec check
+	local re='^[[:space:]]*([^[:space:]]+)([[:space:]]+when[[:space:]]+([^[:space:]]+)[[:space:]]+is[[:space:]]+on)?[[:space:]]*$'
+	: >"$3"
+	[ -f "$file" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		# case keeps comment text out of Bash's regex trace, where a quote can confuse kcov.
+		case ${line#"${line%%[![:space:]]*}"} in
+		'' | \#*) continue ;;
+		esac
+		[[ $line =~ $re ]] || die "cannot read line $n of $file: $line"
+		spec=${BASH_REMATCH[1]} check=${BASH_REMATCH[3]}
+		dependency_name "$spec" || die "line $n of $file names no package: $line"
+		if [ -n "$check" ] && ! [[ $check =~ $name_re ]]; then die "line $n of $file names no check: $line"; fi
+		printf '%s\t%s\t%s\n' "$dep_name" "$spec" "$check"
+	done <"$file" >"$3"
+}
+
+# project_dependencies <out>: rows of origin (direct, included through an include-group of the dev group, or legacy
+# for [tool.uv] dev-dependencies), normalized name and requirement, tab-separated. A requirement's runs of whitespace,
+# a TOML multiline string's newlines included, read as one space, and its ends trimmed.
+project_dependencies() {
+	local json origin spec specs
+	tmp_file specs
+	case $manager in
+	uv)
+		toml_json json "$manifest"
+		jq -r '
+			def requirements($groups; $name; $origin; $seen):
+				if $seen | index($name) then error("cyclic dependency groups")
+				else ($groups[$name] // [])[] |
+					if type == "string" then [$origin, .]
+					elif has("include-group") then
+						requirements($groups; ."include-group"; "included"; $seen + [$name])
+					else empty end
+				end;
+			(requirements(."dependency-groups" // {}; "dev"; "direct"; []),
+			 ((.tool?.uv?."dev-dependencies"? // [])[] | ["legacy", .]))
+			# uv reads a requirement with its whitespace, newlines and tabs included, as PEP 508 does.
+			| .[1] |= (gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; ""))
+			| join("\t")' \
+			<<<"$json" >"$specs" || die "cannot read the development dependencies in $manifest"
+		;;
+	esac
+	while IFS=$'\t' read -r origin spec; do
+		spec=${spec#"${spec%%[![:space:]]*}"}
+		if dependency_name "$spec"; then printf '%s\t%s\t%s\n' "$origin" "$dep_name" "$spec"; fi
+	done <"$specs" >"$1"
+}
+
+# intersect_uv_requirement <existing> <preset>: keep the existing extras and intersect simple PEP 508 version
+# clauses. uv resolves the combined requirement; markers, URLs and changes to preset extras need manual resolution.
+intersect_uv_requirement() {
+	local current=$1 required=$2 extras old new
+	local head='^([a-zA-Z0-9][a-zA-Z0-9._-]*)(\[[a-zA-Z0-9._, -]+\])?(.*)$'
+	local clause='(===|~=|==|!=|<=|>=|<|>)[[:blank:]]*[a-zA-Z0-9.!+*_-]+'
+	local versions="^[[:blank:]]*($clause([[:blank:]]*,[[:blank:]]*$clause)*)?[[:blank:]]*$"
+	[[ $current =~ $head ]] || return 1
+	extras=${BASH_REMATCH[2]} old=${BASH_REMATCH[3]}
+	[[ $required =~ $head && -z ${BASH_REMATCH[2]} ]] || return 1
+	new=${BASH_REMATCH[3]}
+	[[ $old =~ $versions && $new =~ $versions ]] || return 1
+	old=${old//[[:blank:]]/} new=${new//[[:blank:]]/}
+	dependency_name "$required" || return 1
+	combined=$dep_raw$extras$old
+	if [ -n "$new" ]; then combined+=${old:+,}$new; fi
+}
+
+dependency_conflict() {
+	die "cannot apply preset requirement '$1' over '$2' in $manifest: $3;" \
+		"resolve the dev dependency in $manifest and retry assay preset"
+}
+
+# What plan_dependencies found to do for each language: the specs to add (one per line), the names to remove, and the
+# lines `assay preset` prints for them.
+declare -A plan_add=() plan_remove=() plan_lines=()
+
+# plan_dependencies <language>: what the development dependencies of the language's pinned preset change in the
+# project, worked out before anything is written. A dependency the project lacks is added; one whose spec the preset
+# changed since the recorded version is upgraded, added again with its new spec; one the preset dropped since the
+# recorded version is removed, when the project has it. One that only a check needs is added while that check is on,
+# and never removed. Dies when the package manager or its manifest is missing, and something is to change.
+plan_dependencies() {
+	local lang=$1 from to theirs base present name spec check origin existing combined
+	local -A have=() before=() declared=() unconditional=() sources=() multiple=() removable=()
+	preset_manager "$lang"
+	[ -n "$manager" ] || return 0
+	preset_span "$lang"
+	from=$span_from to=$span_to
+	tmp_file theirs
+	tmp_file base
+	tmp_file present
+	read_dependencies "$lang" "$to" "$theirs"
+	: >"$base"
+	if [ -n "$from" ] && [ "$from" != "$to" ]; then read_dependencies "$lang" "$from" "$base"; fi
+	if [ ! -s "$theirs" ] && [ ! -s "$base" ]; then return 0; fi
+	[ -f "$manifest" ] || die "$lang's preset adds development dependencies to $manifest, which the repo" \
+		"does not have: create the project first ($manager_init)"
+	project_dependencies "$present"
+	while IFS=$'\t' read -r origin name existing; do
+		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
+		have[$name]=$existing sources[$name]=$origin
+		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes.
+		if [ "$origin" != included ]; then removable[$name]=1; fi
+		if [[ $existing != *';'* ]]; then unconditional[$name]=1; fi
+	done <"$present"
+	while IFS=$'\t' read -r name spec check; do before[$name]=$spec; done <"$base"
+	while IFS=$'\t' read -r name spec check; do
+		declared[$name]=1
+		if [ -n "$check" ] && [ "${c_enable[$check]:-0}" != 1 ]; then continue; fi
+		if [ -z "${have[$name]:-}" ]; then
+			plan_add[$lang]+=$spec$'\n'
+			plan_lines[$lang]+="added dependency $spec"$'\n'
+		elif [ -z "${unconditional[$name]:-}" ]; then
+			dependency_conflict "$spec" "${have[$name]}" "the check needs an unconditional dependency"
+		elif { [ -n "${before[$name]+set}" ] && [ "${before[$name]}" != "$spec" ]; } ||
+			{ [ -z "$from" ] && { dependency_name "$spec" && [ "$dep_raw" != "$spec" ]; }; }; then
+			existing=${have[$name]}
+			case $manager in
+			uv)
+				if [ "${sources[$name]}" != direct ] || [ -n "${multiple[$name]:-}" ] ||
+					! intersect_uv_requirement "$existing" "$spec"; then
+					dependency_conflict "$spec" "$existing" "cannot safely combine the existing requirements"
+				fi
+				;;
+			esac
+			plan_add[$lang]+=$combined$'\n'
+			plan_lines[$lang]+="upgraded dependency $combined"$'\n'
+		fi
+	done <"$theirs"
+	while IFS=$'\t' read -r name spec check; do
+		if [ -n "${declared[$name]:-}" ] || [ -n "$check" ] || [ -z "${removable[$name]:-}" ]; then continue; fi
+		dependency_name "$spec"
+		plan_remove[$lang]+=$dep_raw$'\n'
+		plan_lines[$lang]+="removed dependency $dep_raw"$'\n'
+	done <"$base"
+	plan_lines[$lang]=${plan_lines[$lang]:-}
+	plan_lines[$lang]=${plan_lines[$lang]%$'\n'}
+	if [ -n "${plan_lines[$lang]}" ] && ! PATH=$caller_path command -v "$manager" >/dev/null; then
+		die "cannot find $manager on the PATH, which adds $lang's development dependencies: turn on" \
+			"languages.$lang.$manager.enable in devenv.nix"
+	fi
+}
+
+# apply_dependencies <language>: the changes plan_dependencies found, made with the package manager from the root,
+# with the PATH assay was called with. Its output is shown only when it fails, which ends the run with exit 2.
+apply_dependencies() {
+	local lang=$1 log add=${plan_add[$1]:-} remove=${plan_remove[$1]:-}
+	local -a specs names
+	[ -n "${plan_lines[$1]:-}" ] || return 0
+	preset_manager "$lang"
+	tmp_file log
+	if [ -n "$add" ]; then
+		mapfile -t specs <<<"${add%$'\n'}"
+		run_manager "$log" add "${specs[@]}"
+	fi
+	if [ -n "$remove" ]; then
+		mapfile -t names <<<"${remove%$'\n'}"
+		run_manager "$log" remove "${names[@]}"
+	fi
+}
+
+# run_manager <log> <add|remove> <argument>...: one command of the package manager; exit 2 with its output when it
+# fails.
+run_manager() {
+	local log=$1 what=$2 rc=0
+	local -a argv
+	shift 2
+	case $manager in
+	uv) argv=(uv "$what" --dev "$@") ;;
+	esac
+	PATH=$caller_path "${argv[@]}" </dev/null >"$log" 2>&1 || rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	cat -- "$log" >&2
+	if [ "$manager" = uv ] && [ "$what" = add ]; then
+		die "${argv[*]} failed (exit $rc): check the dependency constraints in $manifest and retry assay preset"
+	fi
+	die "${argv[*]} failed (exit $rc)"
 }
 
 # write_record: recorded into the record, its keys sorted, as jq prints it (which is how oxfmt formats JSON).
@@ -1476,8 +1887,9 @@ write_record() {
 }
 
 # assay preset [<language>...]: the pinned preset of each language named, or of every enabled language whose preset
-# applies, into the repo (apply_preset), then the versions taken into the record. Exits 0 when everything applied, 1
-# on a conflict or a kept file that differs from the preset.
+# applies, into the repo: its development dependencies (apply_dependencies), then its files (apply_preset), then the
+# versions taken into the record. Exits 0 when everything applied, 1 on a conflict or on a kept file or section that
+# differs from the preset.
 cmd_preset() {
 	local arg lang d
 	local -a langs=() known=()
@@ -1521,7 +1933,12 @@ cmd_preset() {
 		echo "no preset to apply: no language this repo's devenv enables has a preset that applies"
 		finish 0
 	fi
-	for lang in "${langs[@]}"; do apply_preset "$lang"; done
+	# Plan before writing: a missing manager or manifest leaves the repo untouched. Execution is not transactional.
+	for lang in "${langs[@]}"; do plan_dependencies "$lang"; done
+	for lang in "${langs[@]}"; do
+		apply_dependencies "$lang"
+		apply_preset "$lang"
+	done
 	if [ "$record_changed" = 1 ]; then
 		write_record
 		preset_lines+=("wrote $record_file")
@@ -2318,6 +2735,7 @@ cmd_builtin() {
 	ast-grep) builtin_ast_grep "$@" ;;
 	commit-trailers) builtin_commit_trailers "$@" ;;
 	gitleaks) builtin_gitleaks "$@" ;;
+	osv-scanner) builtin_osv_scanner "$@" ;;
 	preset) builtin_preset "$@" ;;
 	suppressions) builtin_suppressions "$@" ;;
 	findings) builtin_findings "$@" ;;
@@ -2586,23 +3004,32 @@ cmd_rule() {
 	esac
 }
 
+# parse_base_arg <arg>...: consume one --base option, setting base_arg_count for the caller's shift.
+parse_base_arg() {
+	case $1 in
+	--base)
+		[ $# -ge 2 ] || usage_error "--base needs a revision"
+		opt_base=$2 base_arg_count=2
+		;;
+	--base=*) opt_base=${1#--base=} base_arg_count=1 ;;
+	*) return 1 ;;
+	esac
+	opt_base_set=1
+}
+
+validate_base_option() {
+	if [ "$opt_base_set" = 1 ] && [ -z "$opt_base" ]; then usage_error "--base needs a revision"; fi
+}
+
 # parse_base_option <command> [--base <rev>]: the arguments of a command whose only option is --base.
 parse_base_option() {
-	local command=$1
+	local command=$1 base_arg_count
 	shift
 	while [ $# -gt 0 ]; do
-		case $1 in
-		--base)
-			[ $# -ge 2 ] || usage_error "--base needs a revision"
-			opt_base=$2 opt_base_set=1
-			shift
-			;;
-		--base=*) opt_base=${1#--base=} opt_base_set=1 ;;
-		*) usage_error "$command: unexpected argument '$1'" ;;
-		esac
-		shift
+		parse_base_arg "$@" || usage_error "$command: unexpected argument '$1'"
+		shift "$base_arg_count"
 	done
-	if [ "$opt_base_set" = 1 ] && [ -z "$opt_base" ]; then usage_error "--base needs a revision"; fi
+	validate_base_option
 }
 
 now_us() { now=${EPOCHREALTIME//[!0-9]/}; }

@@ -219,25 +219,11 @@ fixture() {
 	grep -q '^src/app.py:1: radarlint-python/python:S3776: ' <<<"$output"
 }
 
-# without <tool>...: the PATH, less those tools: a new directory of links to everything else on it, first one first.
-without() {
-	local d f name bin
-	bin=$(mktemp -d "$T/without.XXXXXX")
-	IFS=: read -ra dirs <<<"$PATH"
-	for d in "${dirs[@]}"; do
-		for f in "$d"/*; do
-			name=${f##*/}
-			if [ -x "$f" ] && [ ! -e "$bin/$name" ] && [[ " $* " != *" $name "* ]]; then ln -s "$f" "$bin/$name"; fi
-		done
-	done
-	PATH=$bin
-}
-
 @test "without qlty, or radarlint when the configuration runs it: assay findings exits 2, the findings check 127" {
 	local_repo
 	builtin_checks python
 	local path=$PATH
-	without qlty
+	PATH=$(path_without qlty)
 	run --separate-stderr "$assay" findings
 	[ "$status" -eq 2 ]
 	[ "$stderr" = "assay: cannot find qlty on the PATH" ]
@@ -247,7 +233,7 @@ without() {
 	[ "$status" -eq 1 ]
 	[[ ${lines[1]} == "FAIL findings "*" (exit 127: tool not found)" ]]
 	PATH=$path
-	without radarlint
+	PATH=$(path_without radarlint)
 	run -127 --separate-stderr "$assay" builtin findings
 	[ "$stderr" = "assay: cannot find radarlint on the PATH, which the findings run for python" ]
 }
@@ -336,6 +322,27 @@ without() {
 	echo "$output$stderr"
 	[ "$status" -eq 1 ]
 	grep -q '^A.scala:2: radarlint-scala/scala:S1764: ' <<<"$output"
+}
+
+@test "radarlint on a Python or Scala file whose name is not ASCII: its finding on new code fails, never exit 2" {
+	local_repo
+	jq '.findings.radarlint = ["python", "scala"]' "$BATS_TEST_DIRNAME/defaults/python.json" >"$T/both.json"
+	builtin_checks python
+	export ASSAY_CONFIG=$T/both.json
+	# qlty runs radarlint with no locale whatever the caller's: none here either, so the test does not rest on one.
+	unset LANG LC_ALL LC_CTYPE
+	mkdir -p 'src/ñandú'
+	printf '%s\n' 'def fresh(z):' '    w = 2' '    return z' >'src/ñandú/canción.py'
+	printf '%s\n' 'object A {' '  def f(a: Int): Boolean = a == a' '}' >'src/ñandú/Ünïcode.scala'
+	run --separate-stderr "$assay" findings
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	grep -qx 'src/ñandú/canción.py:2: radarlint-python/python:S1481: Remove the unused local variable "w".' <<<"$output"
+	grep -q '^src/ñandú/Ünïcode.scala:2: radarlint-scala/scala:S1764: ' <<<"$output"
+	run --separate-stderr "$assay" builtin findings
+	echo "$output$stderr"
+	[ "$status" -eq 1 ]
+	grep -qx 'src/ñandú/canción.py:2: radarlint-python/python:S1481: Remove the unused local variable "w".' <<<"$output"
 }
 
 @test "in TypeScript, Rust and Scala too: a new complex function fails, one the base has passes in a touched file" {
