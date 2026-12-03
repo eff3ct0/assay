@@ -512,10 +512,12 @@ what failed, then each failing module.
 A theorem's statement is part of the contract: an agent that cannot prove a property can weaken the theorem and still
 pass. A change that edits the statement of a theorem in `lean/` that exists at the base, or removes that theorem, is
 listed in `assay check`'s header and in [`assay new-code`](#new-code)'s JSON; it fails nothing. Statements are compared
-as text: `theorem <name>` (or `lemma`) up to its first `:=`, a line that starts with `|` (an equation) or a `where`,
-with comments left out and whitespace collapsed, by `<Module>.<name>`, where the name is the one Lean gives it (the
-namespaces open around it; the module is not repeated when the name already starts with it). A new theorem, or a
-change to a proof alone, is not listed.
+as text: `theorem <name>` (or `lemma`) up to its first `:=` or `where`, or, for an equation-style theorem (no `:=`
+before the next declaration), up to its first line that starts with `|`, with comments left out and whitespace
+collapsed, by `<Module>.<name>`, where the name is the one Lean gives it (the namespaces open around it, each closed by
+its own `end`, as are `section` and `mutual` blocks; the module is not repeated when the name already starts with it).
+A new theorem, or a change to a proof alone, is not listed; in an equation-style theorem whose alternatives hold a
+`:=` (`have h := …`), a change to the alternatives before it is.
 
 ```
 assay check · base origin/main@ab03c18 (fork-point)

@@ -322,3 +322,55 @@ LEAN
 	[ "${lines[2]}" = "  statement changed: Proofs.Shapes.bar" ]
 	[[ ${lines[3]} == "ok   demo "* ]]
 }
+
+@test "a statement that goes on over lines that start with |, a multi-line match or |a|, is compared whole" {
+	statements
+	cat >lean/Proofs/Bars.lean <<'LEAN'
+theorem pick_pos (n : Nat) : (match n with
+    | 0 => 1
+    | _ + 1 => 2) > 0 := by
+  cases n <;> decide
+
+theorem abs_bound (a : Int) (h : -2 ≤ a ∧ a ≤ 2) :
+    |a| ≤ 2 := by
+  sorry
+LEAN
+	git add lean
+	git commit --quiet -m bars
+	sed -i 's/^    | _ + 1 => 2) > 0 := by$/    | _ + 1 => 3) > 0 := by/; s/^    |a| ≤ 2 := by$/    |a| ≤ 3 := by/' lean/Proofs/Bars.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Bars.abs_bound" ]
+	[ "${lines[2]}" = "  statement changed: Proofs.Bars.pick_pos" ]
+	[[ ${lines[3]} == "ok   demo "* ]]
+}
+
+@test "a mutual block's end closes the block, not the namespace around it" {
+	statements
+	cat >lean/Proofs/Mutual.lean <<'LEAN'
+namespace Parity
+mutual
+def isEven : Nat → Bool
+  | 0 => true
+  | n + 1 => isOdd n
+def isOdd : Nat → Bool
+  | 0 => false
+  | n + 1 => isEven n
+end
+
+theorem after (n : Nat) : n + 0 = n := rfl
+end Parity
+
+theorem after (n : Nat) : 0 + n = n := Nat.zero_add n
+LEAN
+	git add lean
+	git commit --quiet -m mutual
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[[ ${lines[1]} == "ok   demo "* ]]
+	sed -i 's/^theorem after (n : Nat) : n + 0 = n := rfl$/theorem after (n : Nat) (h : 0 < n) : n + 0 = n := rfl/' lean/Proofs/Mutual.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Mutual.Parity.after" ]
+	[[ ${lines[2]} == "ok   demo "* ]]
+}

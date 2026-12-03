@@ -523,9 +523,11 @@ renames_json() {
 # A theorem's statement is part of the contract of a Lean proof: a change that edits the statement of a theorem in
 # lean/ that exists at the base, or removes that theorem, is reported (`assay check`'s header, `assay new-code`'s
 # JSON), and fails nothing. A statement is compared as text: a module's `theorem <name>` (or `lemma`) up to its first
-# `:=`, a line that starts with `|` or a `where`, comments left out and whitespace collapsed, by the name Lean gives it
-# (the namespaces open around it), after its module unless the name already starts with it. A new theorem, or a
-# change to a proof alone, is not reported.
+# `:=` or `where`; with no `:=` before the next declaration (or `where`), an equation-style theorem, up to its first
+# line that starts with `|`. Comments are left out and whitespace collapsed, and the theorem goes by the name Lean
+# gives it (the namespaces open around it; a `section` or `mutual` block names none), after its module unless the name
+# already starts with it. A new theorem, or a change to a proof alone, is not reported; a change to the alternatives of
+# an equation-style theorem before a `:=` of theirs (`have h := …`) is.
 
 # Prints "<module>.<name>\t<statement>" for each theorem in a Lean file, its module in the variable module.
 IFS= read -r -d '' statements_awk <<'AWK' || true
@@ -541,17 +543,18 @@ END {
     if (two == "--") { while (i <= n && substr(text, i, 1) != "\n") i++; out = out "\n"; continue }
     out = out substr(text, i, 1)
   }
-  # A line that starts with | (an equation, `theorem t : ∀ n, … | 0 => …`) ends a statement: marked \001.
+  # A line that starts with |, marked \001: it ends an equation-style statement (`theorem t : ∀ n, … | 0 => …`).
   gsub(/\n[ \t]*\|/, "\n\001 ", out)
   gsub(/[[:space:]]+/, " ", out)
   out = " " out " "
-  # The namespaces open at each point (a section opens none), so that a theorem's name is the one Lean gives it.
+  # The blocks open at each point, each closed by its own end: a namespace names its theorems, a section or a mutual
+  # block names none. So a theorem's name is the one Lean gives it.
   depth = 0
-  while (match(out, / (namespace|section|end|theorem|lemma) /)) {
+  while (match(out, / (namespace|section|mutual|end|theorem|lemma) /)) {
     kw = substr(out, RSTART + 1, RLENGTH - 2)
     out = substr(out, RSTART + RLENGTH - 1)
     if (kw == "end") { if (depth > 0) depth--; continue }
-    if (kw == "section") { ns[++depth] = ""; continue }
+    if (kw == "section" || kw == "mutual") { ns[++depth] = ""; continue }
     if (!match(out, /^ [^ ]+/)) break
     name = substr(out, 2, RLENGTH - 1)
     out = substr(out, RLENGTH + 1)
@@ -560,11 +563,12 @@ END {
     for (k = 1; k <= depth; k++) if (ns[k] != "") prefix = prefix ns[k] "."
     if (substr(name, 1, 7) == "_root_.") { name = substr(name, 8); prefix = "" }
     full = prefix name
-    # The statement: up to the first :=, an equation's |, a where, or the next declaration.
+    # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration.
     stop = length(out) + 1
-    p = index(out, ":="); if (p > 0 && p < stop) stop = p
-    p = index(out, "\001"); if (p > 0 && p < stop) stop = p
-    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|@\[)( |$)/) && RSTART < stop) stop = RSTART
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|@\[)( |$)/)) stop = RSTART
+    p = index(out, ":=")
+    if (p > 0 && p < stop) stop = p
+    else { p = index(out, "\001"); if (p > 0 && p < stop) stop = p }
     statement = substr(out, 1, stop - 1)
     gsub(/^ +| +$/, "", statement)
     # <Module>.<name>, without repeating the module when the namespace already names it.

@@ -60,7 +60,35 @@ The issue's body is the spec (`gh issue view 33 --repo eff3ct0/assay`).
       AGENTS.md (Related repos, Test), the skill.
 - [x] CI workflow: the AppArmor sysctl.
 - [x] `devenv test`, `nix flake check`; critic; recheck; PR (#51).
-- [ ] Open decision for p3rkins, from the recheck (the statements parser): a statement line that starts with `|`
-      (a multi-line `match`, Mathlib's `|a|`) now ends the statement, so a change after it goes unreported; and the
-      `end` of a `mutual … end` block closes the enclosing namespace in the parser, so a theorem after it can collide
-      with a root theorem of the same name. Remove this file once p3rkins decides.
+- [x] Open decision for p3rkins, from the recheck (the statements parser). p3rkins decided; see below.
+
+## Second round: p3rkins's decision on the open findings
+
+What p3rkins was told, verbatim:
+
+```text
+«- **A, assay#51.** La comparación de enunciados no detecta algunos cambios: una línea que empieza por `|` corta el enunciado, y el `end` de un bloque `mutual` se toma por el final del namespace.
+  - Recomiendo endurecer ahora esa comparación de texto y dejar `lake comparator` para un issue aparte.
+  - Además, el CI tarda unos 32 minutos (el check `bats`, 25). Dime si quieres recortar los tests de `lake check`.»
+```
+
+p3rkins's answer, verbatim: «ok a tus recomendaciones, mergea las cuatro y lanza los agentes».
+
+The orchestrator's brief for this round (the PR is not merged by this round):
+
+1. Tighten the text comparison as commit 1605967 proposes: end a statement at a `|` only when the header has no `:=`
+   before the next declaration; count `mutual`, `section` and `namespace` blocks apart. Add tests that fail without
+   each fix (a multi-line `match` in a statement, a line starting with `|a|`, a theorem after a `mutual … end` inside
+   a namespace).
+2. Open a separate issue in eff3ct0/assay for moving the comparison to `lake comparator`, linking #33 and #51,
+   labelled `needs-triage`, and not added to map nixos-config#70.
+3. Do not touch the `lake check` tests or CI time: p3rkins has not decided that; keep it in the PR as an open question.
+4. Critic and one recheck as the rules say; update the PR body with the verdict as it came; remove TASK.md once the
+   last critic passes. Do not merge the PR.
+
+Steps:
+
+- [ ] The parser (`statements_awk` in `assay.sh`) and its tests in `test/lean.bats`; the docs that describe it.
+- [ ] Merge `origin/main` (conflicts in AGENTS.md, README.md, assay.sh, test/defaults/python.json).
+- [ ] The `lake comparator` issue.
+- [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.
