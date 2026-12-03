@@ -35,7 +35,7 @@ untimed() { sed -E 's/ [0-9]+\.[0-9]{2}s/ Ns/g' <<<"$output"; }
 	run --separate-stderr "$assay" check --list
 	[ "$status" -eq 0 ]
 	[ "$output" = "$(printf '%s\n' 'actionlint (fast)' 'agents-md (fast)' 'ast-grep (fast)' 'commit-trailers (fast)' \
-		'deptry (fast)' findings 'gitleaks (fast)' 'import-linter (fast, off)' osv-scanner 'oxfmt (fast)' \
+		'deptry (fast)' findings 'gitleaks (fast)' 'import-linter (fast, off)' 'lean (off)' osv-scanner 'oxfmt (fast)' \
 		'preset (fast)' pyright pytest 'ruff-check (fast)' 'ruff-format (fast)' 'suppressions (fast)' 'tla (off)' \
 		'vulture (fast)')" ]
 }
