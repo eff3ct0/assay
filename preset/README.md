@@ -35,6 +35,8 @@ tool's defaults.
 - bash's applies once the repo tracks a shell script, as `shfmt -f` finds them (by extension or shebang). Its files
   go at the repo root, since shellcheck reads `.shellcheckrc` from each script's directory upward.
 - Python's applies once `pyproject.toml` is at the root. Its files go at the root, where the tools run from.
+- Scala's applies once `build.sbt` is at the root (tracked, or untracked and not ignored, as its checks' `requires`
+  finds it). Its files go at the root, where sbt and scalafmt read them.
 - A tool may read its configuration from elsewhere than the preset's file: another file first (shellcheck reads
   `shellcheckrc` where a directory has no `.shellcheckrc`; ruff reads `.ruff.toml` before `ruff.toml`), or a section of a
   file of another format (`[tool.ruff]`, `[tool.pyright]` or `[tool.coverage]` in `pyproject.toml`, `[coverage:*]` in
@@ -48,8 +50,8 @@ tool's defaults.
 1. Copy `preset/<language>/<N>/` to `<N + 1>/`, and `<N>.dependencies` to `<N + 1>.dependencies` when there is one,
    and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
 2. A file the new version drops stays in the repos that have it, which own it.
-3. The fixtures of `test/devenv/defaults.bats` and `test/devenv/python.bats` are built from the pinned version by
-   `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
+3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats` and `test/devenv/scala.bats` are built from
+   the pinned version by `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
 4. A dependency the new version drops is removed from the projects that have it; one whose spec it changes is
    upgraded. For uv, direct version clauses are intersected and the project's extras kept. Where the change cannot
    safely update the existing requirement (such as marker variants), resolve it in `pyproject.toml` and rerun.

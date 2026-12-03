@@ -1203,8 +1203,8 @@ preset_applies() {
 		applies_why="the repo has pyproject.toml"
 		;;
 	scala)
+		sees_file build.sbt || return 1
 		applies_why="the repo has build.sbt"
-		[ -f build.sbt ]
 		;;
 	*) return 1 ;;
 	esac

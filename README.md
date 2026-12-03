@@ -166,8 +166,8 @@ versions in. assay injects no configuration at run time.
 
 - With no language named, it takes every language the repo's devenv enables whose preset applies: bash's once the
   repo tracks a shell script, as `shfmt -f` finds them; Python's once `pyproject.toml` is at the root (tracked, or
-  untracked and not ignored). Nix has no preset. A language named is taken as given; one assay has no preset for is
-  exit 2.
+  untracked and not ignored); Scala's once `build.sbt` is, the same way. Nix has no preset. A language named is taken
+  as given; one assay has no preset for is exit 2.
 - Development dependencies come first, with the project's own package manager, so that they land in its manifest and
   lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`). A dependency the project lacks is added; one whose
   spec the preset changed since the recorded version is upgraded (added again with the new spec); one the preset

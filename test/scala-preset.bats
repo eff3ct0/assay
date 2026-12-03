@@ -18,6 +18,26 @@ scala_v1() {
 	grep -Fx 'version = 3.11.1' .scalafmt.conf
 }
 
+@test "scala's preset applies once build.sbt is at the root, tracked or not, and not ignored" {
+	local_repo
+	languages scala
+	run --separate-stderr "$assay" builtin preset
+	[ "$status" -eq 0 ]
+	touch build.sbt
+	run --separate-stderr "$assay" builtin preset
+	[ "$status" -eq 1 ]
+	output_is "scala's preset applies (the repo has build.sbt), and .assay-preset.json does not list scala" \
+		'run: assay preset scala'
+	echo build.sbt >.gitignore
+	run --separate-stderr "$assay" builtin preset
+	[ "$status" -eq 0 ]
+	rm .gitignore
+	mkdir sub
+	mv build.sbt sub/
+	run --separate-stderr "$assay" builtin preset
+	[ "$status" -eq 0 ]
+}
+
 upgrade() {
 	export FORMAT_VERSION=3.11.5
 	cp -r "$assay_presets/scala/1" "$assay_presets/scala/2"
