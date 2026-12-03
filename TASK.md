@@ -88,7 +88,7 @@ The orchestrator's brief for this round (the PR is not merged by this round):
 
 Steps:
 
-- [ ] The parser (`statements_awk` in `assay.sh`) and its tests in `test/lean.bats`; the docs that describe it.
-- [ ] Merge `origin/main` (conflicts in AGENTS.md, README.md, assay.sh, test/defaults/python.json).
+- [x] The parser (`statements_awk` in `assay.sh`) and its tests in `test/lean.bats`; the docs that describe it.
+- [x] Merge `origin/main` (conflicts in AGENTS.md, README.md, assay.sh, test/defaults/python.json).
 - [ ] The `lake comparator` issue.
 - [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.
