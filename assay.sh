@@ -544,8 +544,9 @@ END {
     if (two == "--") { while (i <= n && substr(text, i, 1) != "\n") i++; out = out "\n"; continue }
     out = out substr(text, i, 1)
   }
-  # A line that starts with |, marked \001: it ends an equation-style statement (`theorem t : ∀ n, … | 0 => …`).
-  gsub(/\n[ \t]*\|/, "\n\001 ", out)
+  # A line that starts with |, marked \001 before it: it ends an equation-style statement (`theorem t : ∀ n, … | 0 =>
+  # …`). The mark is dropped from a statement that goes on past it, so that `:\n  |a| ≤ b` and `: |a| ≤ b` compare equal.
+  gsub(/\n[ \t]*\|/, "\n\001|", out)
   gsub(/[[:space:]]+/, " ", out)
   out = " " out " "
   # The blocks open at each point, each closed by its own end: a namespace names its theorems, a section or a mutual
@@ -566,11 +567,12 @@ END {
     full = prefix name
     # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration.
     stop = length(out) + 1
-    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|@\[)( |$)/)) stop = RSTART
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|#[a-z_]+|@\[)( |$)/)) stop = RSTART
     p = index(out, ":=")
     if (p > 0 && p < stop) stop = p
     else { p = index(out, "\001"); if (p > 0 && p < stop) stop = p }
     statement = substr(out, 1, stop - 1)
+    gsub(/\001/, "", statement)
     gsub(/^ +| +$/, "", statement)
     # <Module>.<name>, without repeating the module when the namespace already names it.
     key = (substr(full, 1, length(module) + 1) == module ".") ? full : module "." full

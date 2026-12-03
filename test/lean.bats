@@ -374,3 +374,26 @@ LEAN
 	[ "${lines[1]}" = "  statement changed: Proofs.Mutual.Parity.after" ]
 	[[ ${lines[2]} == "ok   demo "* ]]
 }
+
+@test "an equation-style theorem ends at its first | before a declaration with a :=; a line joined to the one before is whitespace" {
+	statements
+	cat >lean/Proofs/Ends.lean <<'LEAN'
+theorem eqn : ∀ n : Nat, n * 0 = 0
+  | 0 => rfl
+  | _ + 1 => rfl
+
+opaque secret : Nat := 0
+
+theorem abs_bound (a : Int) (h : -2 ≤ a ∧ a ≤ 2) :
+    |a| ≤ 2 := by
+  sorry
+LEAN
+	git add lean
+	git commit --quiet -m ends
+	sed -i 's/^  | _ + 1 => rfl$/  | _ + 1 => by simp/' lean/Proofs/Ends.lean
+	sed -i '/(h : -2 ≤ a ∧ a ≤ 2) :$/{N;s/:\n    |a| ≤ 2/: |a| ≤ 2/}' lean/Proofs/Ends.lean
+	grep -qF '(h : -2 ≤ a ∧ a ≤ 2) : |a| ≤ 2 := by' lean/Proofs/Ends.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[[ ${lines[1]} == "ok   demo "* ]]
+}
