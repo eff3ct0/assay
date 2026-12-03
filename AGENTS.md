@@ -27,7 +27,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
     and the packs' names), the `ASSAY_CONFIG`, `ASSAY_SEED` and `ASSAY_DIR` variables, the pre-commit hook and
     `enterTest` it adds, the built-in checks and the checks it turns on for the languages they enable, with the tools
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
-    shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner), Python's checks' reliance on the
+    shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner; scalafmt and sbt for Scala's checks,
+    which require `build.sbt`), Python's checks' reliance on the
     project's venv (pytest, coverage.py, Hypothesis, deptry, import-linter) and the helpers they run (`assay-pytest`,
     `assay-deptry`), the opt-in `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
     `tla/<Name>.cfg` layout, the `lean` check (`assay.checks.lean`, on with `languages.lean4.enable` or
@@ -91,7 +92,8 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   `uv` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log
   in `test/hits.bats`, and `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
   (with a synthetic later version of bash's preset), Python's preset, its development dependencies through the `uv`
-  stub and the sections of other files that hold a tool's configuration in `test/preset-python.bats`, the advisory
+  stub and the sections of other files that hold a tool's configuration in `test/preset-python.bats`, Scala's preset
+  and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
   comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
   `test/guard.bats`, the git hooks in `test/git-hook.bats`, and the check builder's script in `test/rules-check.bats`.
   The last three use `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
@@ -119,10 +121,11 @@ implements one of this repo's GitHub issues: read it, and the specifications it 
   default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; Python's fixture in
   `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`; the configured uv sync skipped
   until `pyproject.toml` exists in `test/devenv/uv-sync.bats`; a rule pack and `assay rule new` in
-  `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; and the `lean` check off and
+  `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the `lean` check off and
   turned on, the bash fixture passing `assay check` with `lean` and `bats`, and an older Lean, in
-  `test/devenv/lean.bats`. The Python fixture uses real uv, PyPI and OSV for the clean scan, so the suite needs the
-  network and takes a few minutes.
+  `test/devenv/lean.bats`; and the Scala checks on a Scala 3 and sbt 2 fixture built by `assay preset scala`, each
+  failing on its defect and printing its timings, in `test/devenv/scala.bats`. The Python fixture uses real uv, PyPI
+  and OSV for the clean scan, so the suite needs the network and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/*.bash test/devenv/*.bash test/stub/* devenv/bin/*`
 - `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network,
   the devenv module's

@@ -167,8 +167,8 @@ versions in. assay injects no configuration at run time.
 
 - With no language named, it takes every language the repo's devenv enables whose preset applies: bash's once the
   repo tracks a shell script, as `shfmt -f` finds them; Python's once `pyproject.toml` is at the root (tracked, or
-  untracked and not ignored). Nix has no preset. A language named is taken as given; one assay has no preset for is
-  exit 2.
+  untracked and not ignored); Scala's once `build.sbt` is, the same way. Nix has no preset. A language named is taken
+  as given; one assay has no preset for is exit 2.
 - Development dependencies come first, with the project's own package manager, so that they land in its manifest and
   lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`). A dependency the project lacks is added; one whose
   spec the preset changed since the recorded version is upgraded (added again with the new spec); one the preset
@@ -440,6 +440,7 @@ venvs (below). With nothing to check, a check passes.
 | Nix, `languages.nix.enable`       | `nixfmt`, `statix`, `deadnix`, `nixf-tidy`                                 | `nix-flake-check` (`nix flake check`), requires `flake.nix` |
 | bash, `languages.shell.enable`    | `shellcheck`, `shfmt`                                                      | `bats`, with `coverage`                                     |
 | Python, `languages.python.enable` | `ruff-check`, `ruff-format`, `vulture`, `deptry`; `import-linter`, when on | `pyright`, `pytest` with `coverage`, `osv-scanner`          |
+| Scala, `languages.scala.enable`   | `scalafmt`                                                                 | `scala-compile`, `scalafix`, `scala-test` with `coverage`   |
 
 - Nix's checks run over the `.nix` files; `nixf-tidy` runs with `--variable-lookup` on each file, and any diagnostic
   fails it, whatever its severity. Nix has no coverage tool, so a Nix repo has no coverage check.
@@ -448,6 +449,15 @@ venvs (below). With nothing to check, a check passes.
   defects rather than set style: `check-extra-masked-returns`, `check-set-e-suppressed` and
   `check-unassigned-uppercase`. `bats` runs the tracked `.bats` files under kcov, whose Cobertura report,
   `$ASSAY_DIR/kcov/bats/cobertura.xml`, lists every shell script, those no test runs included, and nothing else.
+  bash traces one line of a command, so each line of a multi-line string (an embedded jq or awk program) that kcov
+  lists gets the most hits kcov gave any line of the string or of the first line of the statement that holds it, and
+  each line of a heredoc's body and delimiter the most hits of those lines and of the line of its `<<` operator: an
+  edit inside an embedded program counts as covered when a test runs its command, and as uncovered when none does.
+  Other multi-line commands keep kcov's lines, those bash never traces included: the first line of `[[ a &&⏎ b ]]`.
+  Where bash traces a command at a line outside its string's group, every line of the string or heredoc can keep 0
+  hits even when a test runs the command, and an edit there counts as uncovered, as it did before: inside a
+  multi-line `$( )` (bash traces at the substitution's last line, for instance), and a heredoc whose `<<` sits on a
+  continuation line (bash traces at the statement's first line).
   nixpkgs has kcov for Linux only: elsewhere `bats` fails on the missing tool until the repo turns it off with a
   reason.
 - Python's checks each require `pyproject.toml` at the root, and run from it. The standalone CLIs come from nixpkgs:
@@ -476,6 +486,13 @@ venvs (below). With nothing to check, a check passes.
   - `import-linter`: `lint-imports`, off until the repo turns it on with its contracts (`.importlinter`, or
     `[tool.importlinter]` in `pyproject.toml`), which is a tightening. Then `assay preset python` adds `import-linter`
     to the project's development dependencies; until it has, the check fails saying so.
+- Scala checks require `build.sbt`. Without it, `assay check --list` still lists all four by name; running `assay check`
+  reports `skip <name> (no build.sbt)`. `scalafmt` passes every file git sees to `scalafmt --test
+  --respect-project-filters`, so `.scalafmt.conf`'s `project.includePaths` and `project.excludePaths` choose which
+  are checked, extensions it adds included; none matching is a pass. `assay preset scala` supplies the
+  [sbt plugins and linter settings](preset/README.md#scala). There is no on-change advisory check for sbt: osv-scanner
+  does not read sbt's build. It does read a CycloneDX SBOM with Maven package URLs (osv-scanner 2.7.0), which
+  sbt-sbom (`com.github.sbt`, published for sbt 2 as 0.7.0) writes, so such a check could be added later.
 - The commands call helpers the module puts on the PATH (`devenv/bin`): `assay-files [<glob>...]` (the files git sees
   that exist, NUL-terminated), `assay-nixf-tidy <file>...`, `assay-bats <dir>`, `assay-deptry` and
   `assay-pytest <dir>`.

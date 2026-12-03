@@ -106,6 +106,6 @@ The PR is still not merged by this round (the orchestrator's brief: "Do not merg
 
 - [x] Stop at `#` only on Lean's command names (`#eval`, `#check`, `#print`, …), with a test: a statement with a prefix
       `#` notation (`#s ≤ #t`) changed is listed; an equation-style theorem before `#eval let x := …` is not.
-- [ ] Merge `origin/main` (#52 and #50 landed after ee6b56d; AGENTS.md conflicts; Scala's `--list` expectations
+- [x] Merge `origin/main` (#52 and #50 landed after ee6b56d; AGENTS.md conflicts; Scala's `--list` expectations
       likely need `lean (off)`).
 - [ ] Critic, recheck, PR body, TASK.md removed if the last critic passes.

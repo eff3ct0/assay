@@ -35,6 +35,8 @@ tool's defaults.
 - bash's applies once the repo tracks a shell script, as `shfmt -f` finds them (by extension or shebang). Its files
   go at the repo root, since shellcheck reads `.shellcheckrc` from each script's directory upward.
 - Python's applies once `pyproject.toml` is at the root. Its files go at the root, where the tools run from.
+- Scala's applies once `build.sbt` is at the root (tracked, or untracked and not ignored, as its checks' `requires`
+  finds it). Its files go at the root, where sbt and scalafmt read them.
 - A tool may read its configuration from elsewhere than the preset's file: another file first (shellcheck reads
   `shellcheckrc` where a directory has no `.shellcheckrc`; ruff reads `.ruff.toml` before `ruff.toml`), or a section of a
   file of another format (`[tool.ruff]`, `[tool.pyright]` or `[tool.coverage]` in `pyproject.toml`, `[coverage:*]` in
@@ -48,8 +50,8 @@ tool's defaults.
 1. Copy `preset/<language>/<N>/` to `<N + 1>/`, and `<N>.dependencies` to `<N + 1>.dependencies` when there is one,
    and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
 2. A file the new version drops stays in the repos that have it, which own it.
-3. The fixtures of `test/devenv/defaults.bats` and `test/devenv/python.bats` are built from the pinned version by
-   `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
+3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats` and `test/devenv/scala.bats` are built from
+   the pinned version by `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
 4. A dependency the new version drops is removed from the projects that have it; one whose spec it changes is
    upgraded. For uv, direct version clauses are intersected and the project's extras kept. Where the change cannot
    safely update the existing requirement (such as marker variants), resolve it in `pyproject.toml` and rerun.
@@ -83,3 +85,26 @@ Version 1:
   The test check passes `--hypothesis-profile=ci`, Hypothesis's own.
 - Development dependencies (`1.dependencies`), through `uv add --dev` into `[dependency-groups] dev`: `pytest`,
   `coverage`, `hypothesis`, `deptry`; and `import-linter` while the `import-linter` check is on.
+
+## Scala
+
+Version 1 applies with `languages.scala.enable` and a root `build.sbt`. The project keeps its own sbt pin and test
+framework. `project/plugins.sbt` pins the four sbt 2 plugins; `lint.sbt` enables SemanticDB and WartRemover's unsafe
+set. DisableSyntax also rejects `finalize` overrides and `final val` definitions (inlined constants can leave
+downstream bytecode stale). It does not repeat the compiler's unused checks.
+
+`assay preset scala` fills `.scalafmt.conf` from `scalafmt --version`, and exits 2 before writing any file when scalafmt
+is not on the PATH. Its `# assay preset base:` comment records the version assay last filled in. A merge keeps both
+version lines out of the text merge: it merges the two templates as they are against the project's file with those
+lines turned back into the template's placeholder, so an edit next to them never conflicts, then writes today's CLI
+on the stamp and, on `version`, today's CLI when the project's `version` is still the stamp's, else the project's own.
+When only the CLI changes, update `version` as the fast check directs. A mismatch stops at scalafmt's version check,
+before it can invoke the downloading runner.
+
+`test/devenv/scala.bats` prints timings. On the Scala 3.10.1 fixture (sbt 2.0.12, scalafmt 3.11.5, warm dependencies),
+scalafmt took 0.50 s, within the fast set's 5 s budget. Compilation took 4.63 s, scalafix 3.05 s, and tests with
+coverage 5.89 s (5.88 s on repeat). A later run on a machine shared with other heavy jobs, after scalafmt began
+receiving every file git sees in one argument file, measured scalafmt at 0.65 to 1.24 s, still within budget,
+compilation at 7.17 s, scalafix at 3.47 s and tests with coverage at 6.09 to 10.10 s. The coverage run uses an in-memory task cache: after `clean`, restoring instrumented
+classes alone cannot restore their scoverage metadata. It runs `testFull` and maps each Cobertura class through the
+report's real source roots before diff-cover measures it.
