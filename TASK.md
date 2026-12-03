@@ -98,3 +98,5 @@ Steps:
       it is settled.
 - [ ] p3rkins's decision on the `#` stop: drop `#[a-z_]+` from the stop list, or stop at `#` only on the command names
       (`#eval`, `#check`, `#print`, …); then a critic on that change.
+- [ ] Merge `origin/main` again (#52 and #50 landed after ee6b56d; AGENTS.md conflicts; Scala's `--list`
+      expectations likely need `lean (off)`), in the same round as the `#` stop, before its critic.
