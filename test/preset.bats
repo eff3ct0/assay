@@ -215,15 +215,11 @@ bash_repo() {
 
 @test "without shfmt, which tells shell scripts apart, the preset check exits 127 and assay preset exits 2" {
 	bash_repo
-	local dir path=""
-	local -a dirs
-	IFS=: read -ra dirs <<<"$PATH"
-	for dir in "${dirs[@]}"; do
-		if [ ! -x "$dir/shfmt" ]; then path+=$dir:; fi
-	done
-	run -127 --separate-stderr env PATH="${path%:}" "$assay" builtin preset
+	local path
+	path=$(path_without shfmt)
+	run -127 --separate-stderr env PATH="$path" "$assay" builtin preset
 	[ "$stderr" = "assay: cannot find shfmt on the PATH, which tells shell scripts apart" ]
-	run --separate-stderr env PATH="${path%:}" "$assay" preset
+	run --separate-stderr env PATH="$path" "$assay" preset
 	[ "$status" -eq 2 ]
 }
 
@@ -234,7 +230,7 @@ bash_repo() {
 	output_is 'wrote .shellcheckrc' 'wrote .assay-preset.json'
 	run --separate-stderr "$assay" preset nix
 	[ "$status" -eq 2 ]
-	[ "${stderr_lines[0]}" = "assay: assay has no preset for 'nix'; it has one for: bash scala" ]
+	[ "${stderr_lines[0]}" = "assay: assay has no preset for 'nix'; it has one for: bash python scala" ]
 	run --separate-stderr "$assay" preset --force
 	[ "$status" -eq 2 ]
 	[ "${stderr_lines[0]}" = "assay: unknown option '--force'" ]
@@ -265,7 +261,7 @@ bash_repo() {
 	[ "$status" -eq 2 ]
 	[ "$stderr" = "assay: .assay-preset.json records bash's preset 2, newer than this assay's 1: update assay (devenv update assay)" ]
 	bash_version_2
-	rm -r "$T/presets/bash/1"
+	mv "$T/presets/bash/1" "$T/missing-version"
 	echo '{"bash": 1}' >.assay-preset.json
 	run --separate-stderr "$assay" preset
 	[ "$status" -eq 2 ]
@@ -278,6 +274,17 @@ bash_repo() {
 	run --separate-stderr "$assay" preset
 	output_is "bash's preset 1: up to date"
 	holds .assay-preset.json '{"python": 3, "bash": 1}'
+}
+
+@test "Bash preset paths ending in brackets are literal filenames" {
+	bash_repo
+	bash_version_2
+	printf '%s\n' literal >"$assay_presets/bash/2/options [local]"
+	run --separate-stderr "$assay" preset bash
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[[ $output == *'wrote options [local]'* ]]
+	holds 'options [local]' literal
 }
 
 @test "a file a later version adds is written when the repo lacks it, and merged from an empty base when it has one" {

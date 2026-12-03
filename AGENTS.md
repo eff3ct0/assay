@@ -2,19 +2,21 @@
 
 A repo's named checks, run the same way from pre-commit, `devenv test` and an agent's shell, and a machine's agent guard
 and global git hooks: a bash CLI, with jq, awk and yq (`assay.sh`: `assay check`, `assay preset`, the built-in checks
-that are its own code as `assay builtin <check>`, `assay findings` over qlty, `assay new-code`, `assay rule new`, which
+that are its own code as `assay builtin <check>` (with the advisory comparison the languages' `osv-scanner` checks run,
+`assay builtin osv-scanner`), `assay findings` over qlty, `assay new-code`, `assay rule new`, which
 scaffolds an ast-grep rule, and the machine-level `assay guard` and `assay git-hook`, which read a rule list and match
-command rules with ast-grep), each language's preset, every version of it (`preset/<language>/<version>/`, which
-`preset/README.md` explains), the devenv module repos import (`devenv/`, the built-in checks in `devenv/defaults.nix`),
-the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills agents load (`skills/`, today `assay-rule` and
-`assay-property`), and a Nix flake (`nix/`) with the CLI's package, the `findings` check's tools, qlty and radarlint,
-each pinned on purpose, the home-manager module that holds a machine's rule list and installs the skills
-(`nix/home-manager.nix`) and the check builder that tests a rule list (`nix/rules-check.nix`, running
-`nix/rules-check.sh`). `README.md` says how a repo and a machine use it, `docs/adoption.md` how an existing repo adopts
-it, and `GLOSSARY.md` holds the vocabulary. assay adopts itself: its `devenv.yaml` imports its own module by path
-(`imports: [ ./devenv ]`), so each change is checked by the version it ships, and it carries bash's preset
-(`.shellcheckrc`, `.assay-preset.json`). Each change implements one of this repo's GitHub issues: read it, and the
-specifications it links, before changing behaviour.
+command rules with ast-grep), each language's preset, every version of it (`preset/<language>/<version>/` and its
+development dependencies, `<version>.dependencies`, which `preset/README.md` explains; today bash's and Python's), the
+devenv module repos import (`devenv/`, the built-in checks in `devenv/defaults.nix`),
+the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills agents load (`skills/`, `assay-rule` and
+`assay-property`),
+and a Nix flake (`nix/`) with the CLI's package, the `findings` check's tools, qlty and radarlint, each pinned on
+purpose, the home-manager module that holds a machine's rule list and installs the skills (`nix/home-manager.nix`) and
+the check builder that tests a rule list (`nix/rules-check.nix`, running `nix/rules-check.sh`). `README.md` says how a
+repo and a machine use it, `docs/adoption.md` how an existing repo adopts it, and `GLOSSARY.md` holds the vocabulary.
+assay adopts itself: its `devenv.yaml` imports its own module by path (`imports: [ ./devenv ]`), so each change is
+checked by the version it ships, and it carries bash's preset (`.shellcheckrc`, `.assay-preset.json`). Each change
+implements one of this repo's GitHub issues: read it, and the specifications it links, before changing behaviour.
 
 ## Related repos
 
@@ -25,14 +27,17 @@ specifications it links, before changing behaviour.
     and the packs' names), the `ASSAY_CONFIG`, `ASSAY_SEED` and `ASSAY_DIR` variables, the pre-commit hook and
     `enterTest` it adds, the built-in checks and the checks it turns on for the languages they enable, with the tools
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
-    shellcheck, shfmt, bats, kcov, diff-cover; scalafmt and sbt for Scala's checks, which require `build.sbt`), the
-    opt-in `tla` check (`assay.checks.tla.enable`, which brings
-    tlaplus18) and its `tla/<Name>.cfg` layout, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder
-    marker, the `.qlty/` that `assay findings` writes and excludes through `.git/info/exclude`, the presets and
-    `.assay-preset.json` record that `assay preset` writes or updates, and the output and exit
-    codes of `assay check`, `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it
-    creates, the layout it writes). The snapshot metrics command `assay measure` uses the same check configuration
-    and the devenv's analyzer tools (qlty, jscpd and scc; xmlstarlet reads Cobertura coverage);
+    shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner; scalafmt and sbt for Scala's checks,
+    which require `build.sbt`), Python's checks' reliance on the
+    project's venv (pytest, coverage.py, Hypothesis, deptry, import-linter) and the helpers they run (`assay-pytest`,
+    `assay-deptry`), the opt-in `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
+    `tla/<Name>.cfg` layout, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder marker, the `.qlty/` that
+    `assay findings` writes and excludes through `.git/info/exclude`, the presets `assay preset` writes into them and
+    merges later versions of, the development dependencies it adds with the project's package manager (uv), the record
+    `.assay-preset.json`, and the output and exit codes of `assay check` (`--list` marking fast and off checks),
+    `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
+    The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
+    (qlty, jscpd and scc; xmlstarlet reads Cobertura coverage);
   - snapshot metrics consumers, through the JSON and exit codes of `assay measure` and its versioned contract,
     `schema/measure.json` (installed as `share/assay/schema/measure.json` in the Nix package);
   - home-manager configurations, through the package, `homeManagerModules.default` and `lib.rulesCheck`. They rely on
@@ -51,11 +56,14 @@ specifications it links, before changing behaviour.
   `assay check --list`, and `assay preset [<language>...]`, from the devenv (`devenv shell -- assay check`) or from
   outside it (plain `assay check`, or `nix run . -- check` here), which re-executes itself through `devenv shell`
   from the repo root.
-- From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH (and
-  diff-cover for a check with `coverage`, ast-grep and yq for the `ast-grep` check and `assay rule new`). The file has the shape `devenv/module.nix` writes; `test/helpers.bash`
-  builds one by hand.
-- One built-in check alone: `assay builtin <check>` (its `exec`); a change's new code as JSON: `assay new-code`; the
-  analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`; an ast-grep rule's scaffold:
+- From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH;
+  diff-cover for a check with `coverage`, and ast-grep and yq for the `ast-grep` check and `assay rule new`.
+  Python's `assay preset` also uses yq for TOML and uv when dependencies change. The config has the shape
+  `devenv/module.nix` writes; `test/helpers.bash` builds one by hand.
+- One built-in check alone: `assay builtin <check>` (its `exec`), and the advisories on the change in lockfiles:
+  `assay builtin osv-scanner [--base <rev>] <lockfile>...` (osv-scanner on the PATH); a change's new code as JSON:
+  `assay new-code`; the analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`;
+  an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.
 - Snapshot metrics: `devenv shell -- assay measure` in an adopted repo or a directory extracted with `git archive`.
   It needs no base; see [the JSON contract and exit codes](README.md#assay-measure).
@@ -71,37 +79,44 @@ specifications it links, before changing behaviour.
 - `devenv test`: what CI runs (`.github/workflows/check.yml`): the pre-commit hooks over all files, then
   `assay check`: the built-in checks, and Nix's and bash's, which assay enables: nixfmt, statix, deadnix, nixf-tidy,
   shellcheck, shfmt, `nix flake check`, and `bats` over every tracked `.bats` file (`test/` and `test/devenv/`)
-  under kcov, with coverage of the branch's new lines. It needs the network the first time and takes about three minutes. While
-  working, `devenv shell -- assay check [--fast] [<check>...]`; `git commit` runs `assay check --fast`.
-- `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with a stub `devenv`
-  (`test/stub/devenv`); the base of the change in `test/base.bats`, delegation in `test/delegate.bats`, the hits log in
-  `test/hits.bats`, `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
-  (with a synthetic later version of bash's preset), Scala's preset and its `.scalafmt.conf` merges in
-  `test/scala-preset.bats` (with a stub scalafmt), new code in `test/new-code.bats`, the guard in `test/guard.bats`,
-  the git hooks in `test/git-hook.bats`, the check builder's script in `test/rules-check.bats` (the last three over the
-  example rule list `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
-  of `test/rules/example.nix`), each built-in check that is assay's own code in a file of its own
+  under kcov, with coverage of the branch's new lines. It needs the network and takes about three minutes.
+  While working, `devenv shell -- assay check [--fast] [<check>...]`; `git commit` runs `assay check --fast`.
+- `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with stubs for `devenv`,
+  `uv` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log
+  in `test/hits.bats`, and `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
+  (with a synthetic later version of bash's preset), Python's preset, its development dependencies through the `uv`
+  stub and the sections of other files that hold a tool's configuration in `test/preset-python.bats`, Scala's preset
+  and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
+  comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
+  `test/guard.bats`, the git hooks in `test/git-hook.bats`, and the check builder's script in `test/rules-check.bats`.
+  The last three use `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
+  of `test/rules/example.nix`. Each built-in check that is assay's own code has a file of its own
   (`test/agents-md.bats`, `test/ast-grep.bats`, `test/commit-trailers.bats`, `test/gitleaks.bats`,
   `test/suppressions.bats`, `test/findings.bats`, with real qlty and radarlint over `test/fixtures/findings/`,
-  `test/tla.bats`, with real TLC), `assay rule new` in `test/rule-new.bats`, every rule pack's tests and shape in
+  and `test/tla.bats`, with real TLC), `assay rule new` in `test/rule-new.bats`, every rule pack's tests and shape in
   `test/packs.bats` (over `packs/` and `test/packs/`), the skills' text in `test/skills.bats`, the built-in checks as
   the module configures them in `test/builtin.bats`, from `test/defaults/*.json`, which `nix flake check` compares with
   the module's, coverage of new code in `test/coverage.bats` (real diff-cover), and the language checks' helpers
-  (`devenv/bin`) in `test/defaults.bats` (real kcov, bats, shfmt, nixf). The tools it needs are `nix/test-tools.nix`,
-  shared by the dev shell and the sandbox; the dev shell brings them from the flake's nixpkgs, older than the devenv's
-  (oxfmt 0.45 against 0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint, which the module brings
-  only to repos with Python or Scala, and TLC, which it brings only to repos that turn the `tla` check on, come from
-  assay's own `devenv.nix` for the `bats` check. New behaviour gets a test there.
+  (`devenv/bin`) in `test/defaults.bats` (real kcov, bats, shfmt, nixf, and pytest, coverage.py and Hypothesis; deptry,
+  which the flake's nixpkgs lacks, is a fake there). The tools it needs are `nix/test-tools.nix`, shared by the dev
+  shell and the sandbox; the dev shell brings them from the flake's nixpkgs, older than the devenv's (oxfmt 0.45 against
+  0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint, which the module brings only to repos with
+  Python or Scala, and TLC, which it brings only to repos that turn the `tla` check on, come from assay's own
+  `devenv.nix` for the `bats` check. New behaviour gets a test there.
 - Snapshot metrics: `nix develop -c bats test/measure.bats` for the CLI and schema against synthetic archives, and
   `nix develop -c bats -f 'measure:' test/devenv/defaults.bats` for archived Nix and Bash fixtures in real devenv.
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working
   tree, and assay's own adoption, through the `devenv` on the PATH (2.4.0 or later); the Nix and bash fixtures of the
-  default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; a rule pack and `assay rule new`
-  in `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the Scala checks on a
+  default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; Python's fixture in
+  `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`; the configured uv sync skipped
+  until `pyproject.toml` exists in `test/devenv/uv-sync.bats`; a rule pack and `assay rule new` in
+  `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; and the Scala checks on a
   Scala 3 and sbt 2 fixture built by `assay preset scala`, each failing on its defect and printing its timings, in
-  `test/devenv/scala.bats`. It needs the network the first time and takes a few minutes.
-- `nix develop -c shellcheck assay.sh nix/rules-check.sh test/assert.bash test/helpers.bash test/devenv/helpers.bash test/stub/devenv devenv/bin/*`
-- `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network, the devenv module's
+  `test/devenv/scala.bats`. The Python fixture uses real uv, PyPI and OSV for the clean scan, so the suite needs the
+  network and takes a few minutes.
+- `nix develop -c shellcheck assay.sh nix/rules-check.sh test/*.bash test/devenv/*.bash test/stub/* devenv/bin/*`
+- `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network,
+  the devenv module's
   evaluation against a stand-in for devenv's options (with `test/packs/` as its packs, and with the real
   `devenv/defaults.nix` and `packs/` too), and the home-manager module in a home built with the flake's `home-manager`
   input (its option checks, its git config driving a real commit, the skills it links, and `lib.rulesCheck` passing on
