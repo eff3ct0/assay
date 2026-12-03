@@ -1,6 +1,6 @@
 # bash's default checks, on with languages.shell.enable (see ../defaults.nix for the shape). The linters run over the
 # shell files git sees, as shfmt -f finds them (by extension or shebang, .bats files included); bats runs under kcov,
-# whose report is its coverage.
+# whose report is its coverage, its multi-line strings folded with shfmt's syntax tree, jq and awk.
 {
   config,
   lib,
@@ -40,6 +40,8 @@ lib.optionalAttrs config.languages.shell.enable {
       helpers
       pkgs.bats
       pkgs.shfmt
+      pkgs.jq
+      pkgs.gawk
     ]
     ++ kcov;
   };

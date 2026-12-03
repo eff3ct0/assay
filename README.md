@@ -441,6 +441,15 @@ venvs (below). With nothing to check, a check passes.
   defects rather than set style: `check-extra-masked-returns`, `check-set-e-suppressed` and
   `check-unassigned-uppercase`. `bats` runs the tracked `.bats` files under kcov, whose Cobertura report,
   `$ASSAY_DIR/kcov/bats/cobertura.xml`, lists every shell script, those no test runs included, and nothing else.
+  bash traces one line of a command, so each line of a multi-line string (an embedded jq or awk program) that kcov
+  lists gets the most hits kcov gave any line of the string or of the first line of the statement that holds it, and
+  each line of a heredoc's body and delimiter the most hits of those lines and of the line of its `<<` operator: an
+  edit inside an embedded program counts as covered when a test runs its command, and as uncovered when none does.
+  Other multi-line commands keep kcov's lines, those bash never traces included: the first line of `[[ a &&⏎ b ]]`.
+  Where bash traces a command at a line outside its string's group, every line of the string or heredoc can keep 0
+  hits even when a test runs the command, and an edit there counts as uncovered, as it did before: inside a
+  multi-line `$( )` (bash traces at the substitution's last line, for instance), and a heredoc whose `<<` sits on a
+  continuation line (bash traces at the statement's first line).
   nixpkgs has kcov for Linux only: elsewhere `bats` fails on the missing tool until the repo turns it off with a
   reason.
 - Python's checks each require `pyproject.toml` at the root, and run from it. The standalone CLIs come from nixpkgs:
