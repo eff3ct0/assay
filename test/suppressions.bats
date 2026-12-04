@@ -713,3 +713,50 @@ d.test.cts:1: xit'
 	[ "$status" -eq 127 ]
 	[[ $stderr == *"cannot find ast-grep on the PATH"* ]]
 }
+
+@test "ast-grep: a description is its own call's, .each and template reasons count, a local fit and JSX text are no marker" {
+	start
+	cat >a.test.ts <<'EOF'
+test.skip(cond, "why"); test.skip("b", () => {});
+test.skip(isMobile, `no mobile layout`);
+fit.each([1])("a", () => {});
+xdescribe.each([1])("b", () => {});
+EOF
+	printf '%s\n' 'it.skip("a", () => render(<a>see http://example.com</a>));' >b.test.jsx
+	printf '%s\n' 'const fit = (block: HTMLElement) => block;' 'fit(document.body);' >readme.ts
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected='a.test.ts:1: test.skip
+a.test.ts:3: fit
+a.test.ts:4: xdescribe
+b.test.jsx:1: it.skip'
+	[ "$actual" = "$expected" ]
+}
+
+@test "a JavaScript file ast-grep cannot take keeps the lexer: one not UTF-8, or a name not UTF-8 or with a tab or a backslash" {
+	start
+	printf '// caf\xe9\nit.only("a", () => {});\n' >a.test.ts
+	printf '%s\n' 'it.only("b", () => {});' >"$(printf 'n\xe9.test.ts')"
+	printf '%s\n' 'it.only("c", () => {});' >'back\slash.test.ts'
+	printf '%s\n' 'it.only("d", () => {});' >"$(printf 'tab\tname.test.ts')"
+	echo 'x = 1  # noqa' >ok.py
+	sup
+	[ "$status" -eq 1 ]
+	# The C locale, in which a byte that is not UTF-8 is a character.
+	n=$(LC_ALL=C grep -c '^[^ ].*: it.only is not allowed' <<<"$output")
+	[ "$n" -eq 4 ]
+	[[ $output == *"ok.py:1: noqa"* ]]
+}
+
+@test "a skip at the base with a space before its dot passes, read on the removed line as ast-grep reads the new one" {
+	local_repo
+	printf '%s\n' 'it .skip("a", () => {});' >a.test.ts
+	git add a.test.ts
+	git commit --quiet -m old
+	base=$(sha HEAD)
+	printf '%s\n' 'it .skip("a, renamed", () => {});' >a.test.ts
+	sup
+	[ "$status" -eq 0 ]
+}

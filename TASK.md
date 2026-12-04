@@ -66,4 +66,11 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
     Playwright's described skip), run from `/` so that the repo's `sgconfig.yml` does not apply; exit 127 without
     ast-grep. The lexer stays for `vue`/`svelte` and removed lines. Tests: "JavaScript and TypeScript markers come
     from ast-grep's parser…" and "without ast-grep…" (both fail at a3e6c5b).
-11. Fresh critic, then one recheck; what the recheck still finds goes into README and the PR as documented limits.
+11. Round 3 critic: fail. Fixed: F1 a non-UTF-8 file, F2 a non-UTF-8 name (ast-grep panicked), F3 a tab, newline or
+    backslash in a name (those files keep the lexer); F5 `it .skip` at the base (the lexer allows blanks around
+    dots); F7 `//` in JSX text (a reason comment must be one ast-grep finds); F8 Playwright's description keyed by
+    the marker's line and column; F9 `fit.each` and kin; F11 a template as a description; a `fit` the file declares
+    itself is no marker. Documented as limits in README: F4 removed lines read one at a time by the lexer, F6 a split
+    chain new only when its first line is, F10 optional chaining and aliases.
+12. One recheck; what it still finds goes into README and the PR as documented limits, in a commit message, and to
+    p3rkins as an open decision.

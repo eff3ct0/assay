@@ -899,15 +899,17 @@ BEGIN {
   split("a b t n v f r", names, " ")
   for (i = 1; i <= 7; i++) escaped[names[i]] = sprintf("%c", i + 6)
   escaped["\""] = "\""; escaped["\\"] = "\\"
-  # The test markers ast-grep found in the JavaScript and TypeScript files: "<path>\t<line>\t<kind>\t<label>".
-  if (parsed_marks != "") {
-    while ((getline l < parsed_marks) > 0) {
-      split(l, pf, "\t"); k = "./" pf[1]
-      if (pf[3] == "described") { pm_described[k, pf[2], pf[4]] = 1; continue }
-      j = ++pm_n[k, pf[2]]; pm_kind[k, pf[2], j] = pf[3]; pm_label[k, pf[2], j] = pf[4]
-    }
-    close(parsed_marks)
+  # The JavaScript and TypeScript files ast-grep parsed, and what it found in them:
+  # "<path>\t<line>\t<column>\t<kind>\t<label>", kind chain, call, described or comment.
+  while ((getline l < parsed_list) > 0) parsed_set[l] = 1
+  close(parsed_list)
+  while ((getline l < parsed_marks) > 0) {
+    split(l, pf, "\t"); k = "./" pf[1]
+    if (pf[4] == "comment") { pm_comment[k, pf[2]] = 1; continue }
+    if (pf[4] == "described") { pm_described[k, pf[2], pf[3]] = 1; continue }
+    j = ++pm_n[k, pf[2]]; pm_kind[k, pf[2], j] = pf[4]; pm_label[k, pf[2], j] = pf[5]; pm_col[k, pf[2], j] = pf[3]
   }
+  close(parsed_marks)
   # What a line with a test marker holds, which spares the others a code view.
   test_hint["py"] = "skip|xfail|expectedfailure"
   test_hint["js"] = "only|skip|todo|fixme|fit|fdescribe|x(it|describe|test|context|specify)"
@@ -1234,21 +1236,23 @@ function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, l, why, 
       else test_marker(M, label, arg_given(a, 1, "reason"), 1, "self.skipTest(\"<why>\")")
     }
   } else if (lang == "js" && use_parsed) {
-    # A file ast-grep parsed: its markers on these lines, as ast-grep found them.
+    # A file ast-grep parsed: its markers on these lines, as ast-grep found them, and a reason in a comment that
+    # ast-grep found on the line.
     for (l = cur_from; l <= cur_to; l++) {
+      why = scan_same && ((cur_file, l) in pm_comment)
       for (i = 1; i <= pm_n[cur_file, l]; i++) {
         kind = pm_kind[cur_file, l, i]; label = pm_label[cur_file, l, i]
-        if (kind == "chain") js_chain(M, label, nf, ((cur_file, l, label) in pm_described))
-        else if (kind == "call") js_call(M, label, nf)
+        if (kind == "chain") js_chain(M, label, why, ((cur_file, l, pm_col[cur_file, l, i]) in pm_described))
+        else if (kind == "call") js_call(M, label, why)
       }
     }
   } else if (lang == "js") {
     # A file of a kind ast-grep does not parse (vue, svelte), or a removed line: the code view.
     # A chain such as it.skip, describe.only.each or test.describe.skip.
-    while (match(c, /[^a-z0-9_$.](it|test|describe|suite|context|specify)(\.[a-z_$][a-z0-9_$]*)+/)) {
+    while (match(c, /[^a-z0-9_$.](it|test|describe|suite|context|specify)([ \t]*\.[ \t]*[a-z_$][a-z0-9_$]*)+/)) {
       at = RSTART + 1; len = RLENGTH - 1
       c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
-      label = substr(s, at, len)
+      label = substr(s, at, len); gsub(/[ \t]/, "", label)
       why = 0
       # test.skip(condition, "<why>") in Playwright: a description after a first argument that is no test name.
       if (match(substr(c, at + len), /^[ \t]*\(/)) {
@@ -1420,6 +1424,7 @@ function scan(lang, s, M, cv, tv,   w, t, at, len, rules, why, label, j, k, same
   for (k = 1; k <= M["n"]; k++) if (!M[k, "field"]) M[k, "reason"] = same
   if ((use_parsed && lang == "js") || tolower(s) ~ test_hint[lang]) {
     if (cv == "") { cv = code_view(lang, tolower(s), 0); tv = code_view(lang, tolower(s), 1) }
+    scan_same = same
     scan_tests(lang, cv, s, M, same && trailing_comment(lang, tv))
   }
   return M["n"]
@@ -1448,7 +1453,7 @@ FNR == 1 {
   n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""; state = ""
   lang = ext_lang(name)
   # JavaScript and TypeScript that ast-grep parses: its test markers come from ast-grep.
-  parsed = (name ~ /(^|\/)[^\/]+\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/)
+  parsed = (FILENAME in parsed_set)
   if (lang == "none") lang = shebang_lang($0)
   # A Python file is also held whole, so that the call of a skip is read over the lines that follow.
   split("", buf)
@@ -1519,8 +1524,8 @@ END {
 
 # The test markers of JavaScript and TypeScript, as ast-grep rules for each language it parses them as (LANG): a chain
 # of it, test, describe, suite, context or specify (the awk script tells skips and focus markers apart by its names),
-# a call of fit, fdescribe, xit, xdescribe, xtest, xcontext or xspecify, and a skip whose description gives its
-# reason (Playwright's test.skip(<condition>, "<why>")).
+# a skip whose description gives its reason (Playwright's test.skip(<condition>, "<why>")), and the comments, which
+# give a skip its reason.
 IFS= read -r -d '' test_marker_rules <<'YAML' || true
 id: chain
 language: LANG
@@ -1531,15 +1536,6 @@ rule:
     inside:
       kind: member_expression
       field: object
----
-id: call
-language: LANG
-rule:
-  kind: identifier
-  regex: '^(fit|fdescribe|xit|xdescribe|xtest|xcontext|xspecify)$'
-  inside:
-    kind: call_expression
-    field: function
 ---
 id: described
 language: LANG
@@ -1560,12 +1556,50 @@ rule:
                 - kind: template_string
         - has:
             nthChild: 2
-            kind: string
-            regex: '[^\s"'']'
+            any:
+              - kind: string
+              - kind: template_string
+            regex: '[^\s"''`]'
+---
+id: comment
+language: LANG
+rule:
+  kind: comment
+YAML
+# A call of one of Jasmine's and Jest's global functions (NAME), alone or through .each, unless the file declares a
+# function or variable of that name of its own.
+IFS= read -r -d '' test_call_rule <<'YAML' || true
+id: call
+language: LANG
+rule:
+  kind: identifier
+  regex: '^NAME$'
+  any:
+    - inside:
+        kind: call_expression
+        field: function
+    - inside:
+        kind: member_expression
+        field: object
+  not:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          - kind: variable_declarator
+            has:
+              field: name
+              regex: '^NAME$'
+          - kind: function_declaration
+            has:
+              field: name
+              regex: '^NAME$'
 YAML
 
 builtin_suppressions() {
-	local diff removed ranges records path first last marks found lang rules="" n=0 rc=0
+	local diff removed ranges records path first last marks found parsed_list lang name rules="" n=0 rc=0
 	local -a files=() parsed=()
 	local -A position=()
 	parse_base_option suppressions "$@"
@@ -1591,10 +1625,20 @@ builtin_suppressions() {
 	# comments, regex literals, templates and JSX. It runs from / with absolute paths, so that no sgconfig.yml of the
 	# repo applies.
 	tmp_file marks
+	tmp_file parsed_list
 	for path in "${files[@]}"; do
 		case ${path##*/} in
-		?*.js | ?*.jsx | ?*.mjs | ?*.cjs | ?*.ts | ?*.tsx | ?*.mts | ?*.cts) parsed+=("$PWD/${path#./}") ;;
+		?*.js | ?*.jsx | ?*.mjs | ?*.cjs | ?*.ts | ?*.tsx | ?*.mts | ?*.cts) ;;
+		*) continue ;;
 		esac
+		# ast-grep skips a file that is not UTF-8 without a word and stops on a name that is not, and a tab, a newline
+		# or a backslash in a name would not come back through the TSV below: those files keep the lexer.
+		case $path in *[$'\t\n\r\\']*) continue ;; esac
+		if printf '%s\n' "$path" | LC_ALL=C.UTF-8 grep -qaxv '.*' || LC_ALL=C.UTF-8 grep -qaxv '.*' -- "$path"; then
+			continue
+		fi
+		parsed+=("$PWD/${path#./}")
+		printf '%s\n' "$path" >>"$parsed_list"
 	done
 	if [ ${#parsed[@]} -gt 0 ]; then
 		if ! command -v ast-grep >/dev/null; then
@@ -1603,14 +1647,19 @@ builtin_suppressions() {
 		fi
 		for lang in JavaScript TypeScript Tsx; do
 			rules+="${rules:+$'\n---\n'}${test_marker_rules//LANG/$lang}"
+			for name in fit fdescribe xit xdescribe xtest xcontext xspecify; do
+				rules+=$'\n---\n'"${test_call_rule//LANG/$lang}"
+				rules=${rules//NAME/$name}
+			done
 		done
 		tmp_file found
 		(cd / && ast-grep scan --inline-rules "$rules" --json=stream "${parsed[@]}") >"$found" ||
 			die "ast-grep cannot read the JavaScript and TypeScript files that hold new code"
-		jq -r --arg root "$PWD/" '[(.file | ltrimstr($root)), .range.start.line + 1, .ruleId, (.text | gsub("\\s"; ""))] | @tsv' \
+		jq -r --arg root "$PWD/" '[(.file | ltrimstr($root)), .range.start.line + 1, .range.start.column, .ruleId,
+			(if .ruleId == "comment" then "" else .text | gsub("\\s"; "") end)] | @tsv' \
 			"$found" >"$marks" || die "cannot read ast-grep's test markers"
 	fi
-	LC_ALL=C awk -v parsed_marks="$marks" "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
+	LC_ALL=C awk -v parsed_marks="$marks" -v parsed_list="$parsed_list" "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
 	case $rc in
 	0 | 1) finish "$rc" ;;
 	*) die "cannot read the files that hold new code (awk exit $rc)" ;;
