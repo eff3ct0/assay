@@ -359,9 +359,12 @@ in
     home = {
       packages = [ cfg.package ];
       # Only this machine records hits: CI and other machines leave ASSAY_HITS_LOG unset.
+      # sessionVariables is a lazy attribute set: a variable left out must not be defined at all.
       sessionVariables = {
         ASSAY_HITS_LOG = lib.mkDefault "${config.xdg.stateHome}/assay/hits.jsonl";
-        ASSAY_HITS_ROOTS = lib.mkIf (cfg.hits.roots != [ ]) (lib.concatStringsSep ":" cfg.hits.roots);
+      }
+      // lib.optionalAttrs (cfg.hits.roots != [ ]) {
+        ASSAY_HITS_ROOTS = lib.concatStringsSep ":" cfg.hits.roots;
       };
       # The skills, where Claude Code loads a user's skills (which `/<name>` also invokes) and where OpenCode does
       # (below). OpenCode reads ~/.claude/skills too, and lists a skill found in both places once.
