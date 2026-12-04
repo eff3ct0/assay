@@ -111,5 +111,11 @@ with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (Typ
       stands).
 - [x] Rebased on main after #61 (assay#38, Python's uv cooldown) landed: `assay preset` now runs a language's
       settings, then its files, then its dependencies. 05cb9e8 is `2bd9dcb` after the rebase.
-- [ ] One critic on the post-recheck fix (`2bd9dcb`) and the README commit only. It passes: remove this file. It
-      fails: no more rounds; record it in a commit and report it to p3rkins as an open decision.
+- [x] One critic on `2bd9dcb` and the README commit `6edf917` (the last round): `6edf917` passes; `2bd9dcb` fails
+      Done (Resume, Verbatim and Differential pass). Open for p3rkins, unfixed, as the rules leave no more rounds.
+- Open: README's "`pnpm remove` removes only what `devDependencies` holds" (and decision 8 here) is false: real pnpm
+  12.9.0's `pnpm remove` also deletes a `peerDependencies` entry, and a package in both `devDependencies` and
+  `peerDependencies` is still removable, so a later preset version that drops it would delete the peer entry too
+  (latent: only version 1 exists). Already so before `2bd9dcb`.
+- Open, minor: "which `pnpm add -D` would move or drop" is wrong for `peerDependencies`; pnpm keeps a peer-only entry.
+- Keep this file until p3rkins decides.
