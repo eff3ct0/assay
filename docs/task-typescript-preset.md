@@ -1,0 +1,91 @@
+# Task: TypeScript's default checks and preset (assay#8)
+
+Remove this file once the last critic passes.
+
+## The request, verbatim
+
+> Your job: implement eff3ct0/assay#8, "TypeScript's default checks and preset". Read the issue and its comments in
+> full: the issue is the spec (its checks, its preset table, its "To decide" and "To verify" sections, which you check
+> against the tools' real behaviour before relying on them), and the last comment records the triage. Open a pull
+> request that says `Closes #8` and leave it ready for p3rkins. Do not merge it.
+>
+> What p3rkins was shown, verbatim: «| **#8** Checks y preset de TypeScript | Los checks del lenguaje (oxlint con
+> tipos, knip, Vitest con cobertura, osv-scanner) y su preset, con su propio cooldown (`minimumReleaseAge`). |
+> **`ready-for-agent`, prioridad alta.** Es grande, pero es lo que permite adoptar assay en fixco, wedr y kitesg. |»
+> p3rkins's answers, verbatim: «vale a todo, fusiona #102 y lanza #38», after which this ticket was to start as soon
+> as one of the running agents finished.
+>
+> From `~/git/eff3ct0/assay`, `grove wt new agent/typescript-preset` and work in the worktree it prints. Read
+> `AGENTS.md`, `README.md`, `GLOSSARY.md` and `preset/README.md` first, and the Python and Scala presets as the models
+> this one follows (assay#49 and #50 made them). This is a large change: commit a task document to the branch as
+> `~/git/CLAUDE.md`'s Resume test asks, and keep it current. Other agents work assay#36 (`suppressions`) and assay#38
+> (Python's preset cooldown) in parallel on their own branches; if you touch the same files, rebase on whichever lands
+> first. Prove it on a TypeScript fixture built from the preset, as the issue says; do not change eff3ct0/fixco or any
+> other adopting repo.
+>
+> Rules that hold: follow `~/git/CLAUDE.md` and the repo's `AGENTS.md` in full, including "Finishing a change"
+> (Resume test, Critic and After the critic); whatever the last critic round leaves failing stays open, recorded in a
+> commit message on the branch and in a PR comment. p3rkins, verbatim: «si algun agente necesita preguntarme algo, que
+> haga lo que recomiende»: take the recommended option, record it and why in the pull request, and carry on. Never
+> merge; never push to main. No `Co-Authored-By` or agent attribution. Safety limits for scripts (p3rkins, verbatim):
+> "scripts con set -euo pipefail; toda ruta que se borre o cambie de permisos usa ${VAR:?} y está dentro de un
+> directorio creado con mktemp -d; nada de rm ni chmod -R sobre una ruta calculada sin comprobar antes que empieza por
+> ese directorio." Throwaway repos run with `ASSAY_HITS_LOG` unset and `GIT_CONFIG_GLOBAL=/dev/null`. Heavy jobs go
+> through `agent-slot run -l "assay#8: <what>" -- <cmd>`. Stay on this ticket.
+
+The spec is issue #8 (`gh issue view 8 --comments`, and its body with `gh issue view 8`).
+
+## Facts checked against the tools (2026-12-04)
+
+devenv-nixpkgs rolling as `devenv.lock` pins it: Node 24.22.2, pnpm 12.9.0, oxlint 1.91.0 (its wrapper puts nixpkgs'
+tsgolint 7.0.2006 on its PATH), oxfmt 0.75.0, osv-scanner 2.7.0. npm: typescript 7.0.2, oxlint-tsgolint 7.0.2009,
+vitest 5.1.2, knip 6.48.0 (6.51.1 held back by the cooldown), fast-check 4.11.0, @types/node 26.
+
+- oxlint finds tsgolint in `node_modules/.bin` relative to its working directory first, else on its PATH (nixpkgs'
+  wrapper's). Type-aware lint and `--type-check` work with nixpkgs' oxlint and nixpkgs' tsgolint alone.
+- `--type-check` reports TS diagnostics (TS2322, TS2578 for an unused `@ts-expect-error`); an unused
+  `oxlint-disable-next-line` fails with `--report-unused-disable-directives-severity=error`. Type-aware rules default
+  to warnings: `--deny-warnings` makes them fail.
+- A tree with nothing to lint: "No files found to lint", exit 1, unless `--no-error-on-unmatched-pattern`. TS18003 is
+  never reported.
+- knip, with `oxlint-tsgolint` a development dependency and oxlint not one, reports `oxlint-tsgolint` as an unused
+  devDependency (exit 1) on the preset's own tree.
+- TypeScript 7 defaults `types` to `[]`: `process` in `vitest.setup.ts` needs `@types/node` and `"types": ["node"]`.
+  Vitest maps `import.meta.env` to `process.env` at run time, but without types for it.
+- Vitest with `--coverage.include='**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'` lists a file no test imports; its default
+  exclude leaves out test files, `vitest.config.ts` and the setup file, not `knip.config.ts`. LCOV paths are relative
+  to Vitest's root.
+- pnpm 12 reads `minimumReleaseAge` and `allowBuilds` from `pnpm-workspace.yaml` (`pnpm config list`). `pnpm init`
+  pins the newest pnpm in `packageManager` and `devEngines.packageManager` (`onFail: download`); with the cooldown,
+  every pnpm command then fails while that pnpm is younger than seven days (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`).
+  `pmOnFail: ignore` would avoid it.
+- oxfmt's nested lookup gives `frontend/.oxfmtrc.json` to `frontend/package.json` when run from the root.
+
+## Decisions (each goes in the PR)
+
+1. `oxlint-tsgolint` is not a development dependency: nixpkgs' oxlint brings the tsgolint it was built with, and as a
+   dependency knip fails the preset's own tree on it. `@types/node` takes its place (six dependencies still), with
+   `"types": ["node"]` in `tsconfig.json`.
+2. "To decide", what replaces eslint-plugin-sonarjs: Oxlint's `correctness` and `suspicious` categories at `error`;
+   complexity stays qlty's smells.
+3. `.oxlintrc.json`: the categories above, and on TypeScript files the rules of typescript-eslint 8.74's
+   `strictTypeChecked` that Oxlint has (all but `no-unsafe-class-instance-assignment`), with its options, plus
+   eslint-recommended's TypeScript overrides (`no-var`, `prefer-const`, `prefer-rest-params`, `prefer-spread`).
+4. The checks follow `languages.javascript.directory`: each requires `<dir>/package.json` and runs from `<dir>`, and
+   `assay preset typescript` writes there (the config gains the preset's directory). The preset applies with
+   `languages.javascript.enable` (the config's language `javascript` takes the preset `typescript`).
+5. Names: `oxlint`, `knip`, `dependency-cruiser` (off) fast; `oxlint-type-aware`, `vitest` (coverage),
+   `osv-scanner-typescript` full (Python's is `osv-scanner`: one attrset).
+6. `assay preset` writes a language's files before its dependencies, so `pnpm-workspace.yaml`'s cooldown holds for
+   the preset's own `pnpm add -D`.
+7. The preset's `pnpm-workspace.yaml` keeps the issue's two keys; `pnpm init`'s pin is documented, and the fixture
+   drops it, as the adopting repos have none.
+
+## Remaining steps
+
+- [ ] `devenv/languages/typescript.nix`, `devenv/bin/assay-vitest`, defaults wiring, config `presetDirectories`.
+- [ ] `preset/typescript/1/` (six files) and `1.dependencies`; `assay.sh` pnpm manager, applies, reads, directory.
+- [ ] Tests: `test/defaults/*.json` and `test/builtin.bats`, `test/preset-typescript.bats` (pnpm stub),
+      `test/defaults.bats` (assay-vitest), `test/devenv/typescript.bats` (the fixture), timings vs ESLint.
+- [ ] Docs: README, preset/README.md, GLOSSARY.md if a term is new, AGENTS.md, docs/adoption.md.
+- [ ] Critic, fixes, recheck; PR with `Closes #8`.
