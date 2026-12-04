@@ -298,11 +298,11 @@ one), each in a form that passes:
 |                                                  | `@unittest.expectedFailure`                                                | `@unittest.expectedFailure  # <why>`                             |
 | Rust (`rs`)                                      | `#[allow]`, `#[expect]`, `#![allow]`, `#![expect]`                         | `#[allow(clippy::too_many_lines, reason = "<why>")]`             |
 |                                                  | `#[mutants::skip]`                                                         | `#[mutants::skip] // <why>`                                      |
-|                                                  | `#[ignore]`                                                                | `#[ignore = "<why>"]`                                            |
+|                                                  | `#[ignore]`, `#[cfg_attr(…, ignore)]`                                      | `#[ignore = "<why>"]`                                            |
 | Scala (`scala` `sc` `sbt`)                       | `@nowarn`                                                                  | `@nowarn("cat=deprecation") // <why>`                            |
 |                                                  | `@SuppressWarnings`                                                        | `@SuppressWarnings(Array("org.wartremover.warts.Var")) // <why>` |
 |                                                  | `scalafix:off`, `scalafix:ok`                                              | `// scalafix:ok DisableSyntax.var; <why>`                        |
-|                                                  | munit `"…".ignore`, ScalaTest `ignore(` and `@Ignore`                      | `test("…".ignore) // <why>`                                      |
+|                                                  | munit `"…".ignore`, ScalaTest `ignore` and `@Ignore`                       | `test("…".ignore) // <why>`                                      |
 |                                                  | munit `"…".only`                                                           | never                                                            |
 | shell (`sh` `bash` `bats`)                       | `shellcheck disable`                                                       | `# shellcheck disable=SC2086 # <why>`                            |
 | bats (`bats`, or a `bats` shebang)               | `skip`                                                                     | `skip "<why>"`                                                   |
@@ -322,9 +322,13 @@ one), each in a form that passes:
 - The JavaScript skips include their kin: `.skipIf`, `.todo` and `.fixme` anywhere in a chain of `it`, `test`,
   `describe`, `suite`, `context` or `specify`, and `xtest`, `xcontext`, `xspecify`; and the focus markers `.only` anywhere in such
   a chain (`describe.only.each`, `test.describe.only`).
-- Skips and focus markers are code: one in a string or a comment is not read, nor is a name that only looks like one
-  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). A reason given as an argument is any argument
-  with text but `None`, a constant included (`skip "$TOOL_MISSING"`); a Python call over several lines is read whole.
+- Scala's include ScalaTest's `ignore("…")`, `ignore should …` (and `must`, `can`, `in`) and `"…" ignore { … }`, and
+  munit's options after others (`"…".tag(Slow).ignore`, `"…".tag(Slow).only`) or of `new TestOptions("…")`.
+- Skips and focus markers are code: one in a string or a comment is not read, a block comment, a triple-quoted string
+  or a template literal over several lines included (a heredoc is read as code), nor is a name that only looks like
+  one (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). A reason given as an argument is any
+  argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call over
+  several lines are read whole; the call is new when the line of its marker is.
   `pytest.importorskip` is no marker: the module it names is its reason. A skip has no rule to name. A focus marker
   never passes on new code, with a comment or without.
 - A test deleted outright, or rewritten to assert less, leaves no marker: that stays with the critic, and with a

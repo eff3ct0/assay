@@ -506,7 +506,7 @@ EOF
 	[ "$actual" = "$expected" ]
 }
 
-@test "a Python skip whose call spans several lines is read whole" {
+@test "a Python skip whose call spans several lines is read whole, and new when its own line is" {
 	start
 	cat >test_app.py <<'EOF'
 @pytest.mark.skipif(
@@ -524,6 +524,53 @@ EOF
 	found=$(problems)
 	[[ $found == "test_app.py:6: @pytest.mark.skipif gives no reason"* ]]
 	[[ $found != *$'\n'* ]]
+	git add test_app.py
+	git commit --quiet -m skips
+	base=$(sha HEAD)
+	# Only the condition changes: the skip on the line above is the base's.
+	sed -i '7s/win32/darwin/' test_app.py
+	sup
+	[ "$status" -eq 0 ]
+}
+
+@test "the other markers on the lines of a Python skip's call are read on their own line" {
+	start
+	cat >test_app.py <<'EOF'
+@pytest.mark.xfail(
+    raises=Undefined,  # noqa: F821
+    reason="bug #12",
+)
+def test_a(): pass
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	[ "$found" = "test_app.py:2: noqa gives no reason; give one, like: # noqa: E501  # <why> (or in a comment on the line above)" ]
+}
+
+@test "ScalaTest's ignore forms, munit's options after other options, and Rust's conditional ignore are skips" {
+	start
+	cat >Suite.scala <<'EOF'
+"pop values" ignore {
+it should "pop" ignore {}
+ignore should "push" in {}
+test("a".tag(Slow).ignore) {}
+test(new munit.TestOptions("b").ignore) {}
+test("c".tag(Slow).only) {}
+EOF
+	printf '%s\n' '#[cfg_attr(miri, ignore)]' 'fn slow() {}' >lib.rs
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(sed -E 's/ (gives no reason|is not allowed).*/ \1/' <<<"$found")
+	expected='Suite.scala:1: ignore gives no reason
+Suite.scala:2: ignore gives no reason
+Suite.scala:3: ignore gives no reason
+Suite.scala:4: .ignore gives no reason
+Suite.scala:5: .ignore gives no reason
+Suite.scala:6: test("…".only) is not allowed
+lib.rs:1: #[cfg_attr(…, ignore)] gives no reason'
+	diff <(echo "$expected") <(echo "$actual")
 }
 
 @test "a test marker is code: one in a string or a comment, or a name that only looks like one, is no marker" {
@@ -540,9 +587,21 @@ const s = "it.only and fit() stay strings";
 model.fit(data); // it.skip in a comment
 const item = { only: true }; item.only;
 EOF
-	printf '%s\n' 'ZIO.attempt(x).ignore' 'val s = "ignore(x) and @Ignore"' >Main.scala
-	printf '%s\n' '#[cfg_attr(miri, ignore)]' 'let s = "#[ignore]";' >lib.rs
-	printf '%s\n' '@test "a" {' '	echo "skip it"' '	run tool --skip-checks' '}' >app.bats
+	cat >>test_app.py <<'EOF'
+def test_b():
+    """Skip with @pytest.mark.skip or pytest.skip()."""
+EOF
+	cat >>app.test.ts <<'EOF'
+/**
+ * Focus a test while debugging with it.only("name", fn), and never commit it.
+ */
+const doc = `
+xit("a", fn) skips it
+`;
+EOF
+	printf '%s\n' 'ZIO.attempt(x).ignore' 'ZIO.fail("boom").ignore' 'val s = "ignore(x) and @Ignore"' >Main.scala
+	printf '%s\n' '#[cfg_attr(miri, ignore = "slow under miri")]' 'let s = "#[ignore]";' '/* Not yet:' '#[ignore]' '*/' >lib.rs
+	printf '%s\n' '@test "a" {' '	echo "skip it"' '	run tool --skip-checks' '	case $x in' '	skip) true ;;' '	esac' '}' >app.bats
 	printf '%s\n' '#!/usr/bin/env bash' 'skip' >tool.sh
 	sup
 	[ "$status" -eq 0 ]

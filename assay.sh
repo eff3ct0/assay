@@ -905,6 +905,7 @@ BEGIN {
   test_hint["rs"] = "ignore"
   test_hint["scala"] = "only|ignore"
   test_hint["bats"] = "skip"
+  opener = "\\/\\*|\"\"\"|\047\047\047|`"
   py_call = "(mark\\.(skipif|skip|xfail)|pytest\\.(skip|xfail)|unittest\\.(skipif|skipunless|skip)|\\.skiptest)[ \t]*\\("
   bad = 0
 }
@@ -1015,18 +1016,32 @@ function scan_qlty(M, w, delim,   s, specs, why, at, len, named) {
   return w
 }
 
-# code_view(lang, s, keep): s with the contents of its string literals turned to "x" (blanks kept) and, unless keep,
+# code_view(lang, s, keep, st): s with the contents of its string literals turned to "x" (blanks kept) and, unless keep,
 # its comments to blanks; as long as s, so that a match in it is a match in s. Test markers are code: they are looked
-# for in it, never in a string or a comment. A string or a comment over several lines is not followed.
-function code_view(lang, s, keep,   out, n, i, c, q, e, t) {
-  out = ""; q = ""; n = length(s)
+# for in it, never in a string or a comment. st: what the lines before left open, a block comment ("*/"), a
+# triple-quoted string or a template literal; what s leaves open is in cv_end. Other strings end with their line.
+function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
+  out = ""; q = st; n = length(s)
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1)
+    if (q == "*/") {
+      p = index(substr(s, i), "*/")
+      e = p ? i + p : n
+      t = substr(s, i, e - i + 1)
+      if (!keep) gsub(/./, " ", t)
+      out = out t; i = e
+      if (p) q = ""
+      continue
+    }
     if (q != "") {
-      if (c == q) q = ""
-      else if (c == "\\" && i < n && !(q == "\047" && (lang == "sh" || lang == "bats"))) { c = "xx"; i++ }
+      if (substr(s, i, length(q)) == q) { out = out q; i += length(q) - 1; q = ""; continue }
+      if (c == "\\" && i < n && !(q == "\047" && (lang == "sh" || lang == "bats"))) { c = "xx"; i++ }
       else if (c !~ /[ \t]/) c = "x"
       out = out c
+      continue
+    }
+    if ((lang == "py" || lang == "scala") && (substr(s, i, 3) == "\"\"\"" || (lang == "py" && substr(s, i, 3) == "\047\047\047"))) {
+      q = substr(s, i, 3); out = out q; i += 2
       continue
     }
     if (c == "\"" || (c == "\047" && lang != "rs" && lang != "scala") || (c == "`" && lang == "js")) { q = c; out = out c; continue }
@@ -1035,16 +1050,20 @@ function code_view(lang, s, keep,   out, n, i, c, q, e, t) {
       out = out "\047" substr("xx", 1, RLENGTH - 2) "\047"; i += RLENGTH - 1
       continue
     }
+    if (!hash_lang(lang) && c == "/" && substr(s, i + 1, 1) == "*") {
+      out = out (keep ? "/*" : "  "); i++; q = "*/"
+      continue
+    }
     e = 0
     if (hash_lang(lang)) {
       if (c == "#" && (lang == "py" || i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) e = n
     } else if (c == "/" && substr(s, i + 1, 1) == "/") e = n
-    else if (c == "/" && substr(s, i + 1, 1) == "*") { e = index(substr(s, i + 2), "*/"); e = e ? i + e + 2 : n }
     if (!e) { out = out c; continue }
     t = substr(s, i, e - i + 1)
     if (!keep) gsub(/./, " ", t)
     out = out t; i = e
   }
+  cv_end = (q == "*/" || q == "`" || length(q) == 3) ? q : ""
   return out
 }
 # depth(c): how many more brackets c opens than it closes.
@@ -1064,7 +1083,12 @@ function call_args(c, from,   d, i, ch) {
   return substr(c, from + 1)
 }
 # given(v): an argument that gives a reason: it has text, and is not None.
-function given(v) { v = trim(v); return has_text(v) && v != "none" }
+function given(v) {
+  v = trim(v)
+  # A string prefix (f"", r"") is no text.
+  if (match(v, /^[rbuf]+["\047]/)) v = substr(v, RLENGTH)
+  return has_text(v) && v != "none"
+}
 # arg_given(a, pos, kw): whether the arguments a (a code view) give a reason as their positional argument number pos
 # (none when 0) or as the keyword argument kw.
 function arg_given(a, pos, kw,   d, i, ch, cur, k, name) {
@@ -1161,18 +1185,28 @@ function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, why, seg
       if (match(t, /"[^"]*"/)) why = substr(t, RSTART + 1, RLENGTH - 2)
       test_marker(M, "#[ignore]", has_text(why), 1, "#[ignore = \"<why>\"]")
     }
+    # A conditional one: #[cfg_attr(<condition>, ignore = "<why>")].
+    while (match(c, /#\[[ \t]*cfg_attr[ \t]*\(([^()]|\([^()]*\))*\)[ \t]*\]/)) {
+      t = substr(c, RSTART, RLENGTH)
+      c = substr(c, 1, RSTART - 1) spaces(RLENGTH) substr(c, RSTART + RLENGTH)
+      if (!match(t, /[(,][ \t]*ignore[ \t]*(=[ \t]*"[^"]*")?[ \t]*[,)]/)) continue
+      t = substr(t, RSTART, RLENGTH); why = ""
+      if (match(t, /"[^"]*"/)) why = substr(t, RSTART + 1, RLENGTH - 2)
+      test_marker(M, "#[cfg_attr(…, ignore)]", has_text(why), 1, "#[cfg_attr(miri, ignore = \"<why>\")]")
+    }
   } else if (lang == "scala") {
-    # "<name>".only and "<name>".ignore in munit: options of a string literal.
-    while (match(c, /"[ \t]*\.[ \t]*(only|ignore)/)) {
+    # "<name>".only and "<name>".ignore in munit, options of a string literal, after other options too
+    # ("<name>".tag(Slow).only), or of new TestOptions("<name>").
+    while (match(c, /("[ \t]*(\.[ \t]*[a-z_][a-z0-9_]*[ \t]*\(([^()]|\([^()]*\))*\)[ \t]*)*|testoptions[ \t]*\([^()]*\)[ \t]*)\.[ \t]*(only|ignore)/)) {
       at = RSTART; len = RLENGTH; t = substr(c, at, len)
-      c = substr(c, 1, at - 1) "\"" spaces(len - 1) substr(c, at + len)
+      c = substr(c, 1, at) spaces(len - 1) substr(c, at + len)
       if (substr(c, at + len, 1) ~ /[a-z0-9_]/) continue
       if (t ~ /only$/) test_marker(M, ".only", 0, 1, "", focus_ban("test(\"…\".only)"))
       else test_marker(M, ".ignore", nf, 0, "test(\"…\".ignore) // <why>")
     }
     # In ScalaTest, ignore("<name>") { … }, ignore should …, "<name>" ignore { … }, and the @Ignore annotation.
     while (match(c, /[^a-z0-9_.]@?ignore([ \t]*\(|[ \t]+(should|must|can|in)([^a-z0-9_]|$)|[^a-z0-9_]|$)/)) {
-      at = RSTART + 1; t = substr(c, at, RLENGTH - 1)
+      at = RSTART + 1; t = substr(c, at)
       match(t, /^@?ignore/); len = RLENGTH
       c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
       if (t ~ /^@/) test_marker(M, "@Ignore", nf, 0, "@Ignore // <why>")
@@ -1180,7 +1214,7 @@ function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, why, seg
     }
   } else if (lang == "bats") {
     # skip where a command starts, with its argument: the reason bats prints.
-    while (match(c, /(^[ \t]*|[;&|({][ \t]*|[ \t](then|do|else)[ \t]+)skip([ \t;&|)]|$)/)) {
+    while (match(c, /(^[ \t]*|[;&|({][ \t]*|[ \t](then|do|else)[ \t]+)skip([ \t;&|]|$)/)) {
       t = substr(c, RSTART, RLENGTH); at = RSTART + index(t, "skip") - 1
       why = substr(c, at + 4)
       if (match(why, /[;&|)]/)) why = substr(why, 1, RSTART - 1)
@@ -1326,30 +1360,39 @@ FILENAME == ARGV[2] {
   next
 }
 FNR == 1 {
-  n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""
+  n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""; state = ""
   lang = ext_lang(name)
   if (lang == "none") lang = shebang_lang($0)
+  # A Python file is also held whole, so that the call of a skip is read over the lines that follow.
+  split("", buf)
+  if (lang == "py") { nb = 0; while ((getline l < FILENAME) > 0) buf[++nb] = l; close(FILENAME) }
 }
 lang == "" { next }
 {
   line = $0; at = FNR; text = $0; fresh = isnew(n, FNR); w = tolower($0); cv = ""; tv = ""
-  # An attribute, a block comment or the call of a Python skip over several lines is read whole; it is new when any of its
-  # lines is.
-  multi = 0
+  # The code view of a line starts in what the lines before left open: a block comment, a multi-line string.
+  if (state != "" || w ~ opener) { tv = code_view(lang, w, 1, state); cv = code_view(lang, w, 0, state); state = cv_end }
+  # An attribute or a block comment over several lines is read whole; it is new when any of its lines is.
   if ((lang == "rs" && w ~ /#!?\[[ \t]*(allow|expect)[ \t]*\(/ && w !~ /\)[ \t]*\]/) ||
-      (lang == "js" && w ~ /\/\*[ \t]*(eslint|oxlint)-disable/ && w !~ /\/\*[ \t]*(eslint|oxlint)-disable.*\*\//)) multi = 1
-  else if (lang == "py" && w ~ py_call && (d = depth(code_view(lang, w, 0))) > 0) multi = 2
-  if (multi) {
-    nxt = $0; cv = code_view(lang, w, 0); tv = code_view(lang, w, 1)
+      (lang == "js" && w ~ /\/\*[ \t]*(eslint|oxlint)-disable/ && w !~ /\/\*[ \t]*(eslint|oxlint)-disable.*\*\//)) {
+    if (cv == "") { tv = code_view(lang, w, 1, ""); cv = code_view(lang, w, 0, "") }
+    nxt = $0
     for (j = 0; j < 50 && (getline nxt) > 0; j++) {
       text = text " " nxt
-      v = code_view(lang, tolower(nxt), 0)
-      cv = cv " " v; tv = tv " " code_view(lang, tolower(nxt), 1)
+      tv = tv " " code_view(lang, tolower(nxt), 1, state)
+      cv = cv " " code_view(lang, tolower(nxt), 0, state); state = cv_end
       if (isnew(n, FNR)) fresh = 1
-      if (multi == 1 && ((lang == "rs" && nxt ~ /\)[ \t]*\]/) || (lang == "js" && nxt ~ /\*\//))) break
-      if (multi == 2 && (d += depth(v)) <= 0) break
+      if ((lang == "rs" && nxt ~ /\)[ \t]*\]/) || (lang == "js" && nxt ~ /\*\//)) break
     }
     $0 = nxt
+  } else if (fresh && lang == "py" && w ~ py_call) {
+    # The call of a Python skip over several lines: its arguments are read from the lines that follow, one at a time
+    # for every other marker; the skip is new when its own line is.
+    if (cv == "") { tv = code_view(lang, w, 1, ""); cv = code_view(lang, w, 0, "") }
+    st = state
+    for (j = FNR + 1; (d = depth(cv)) > 0 && j in buf && j <= FNR + 50; j++) {
+      cv = cv " " code_view(lang, tolower(buf[j]), 0, st); st = cv_end
+    }
   }
   above = prev
   prev = $0
