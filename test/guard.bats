@@ -269,6 +269,172 @@ Generated with a tool'" 'git add . && gh pr create -t x -F attributed.md'; do
 	allowed
 }
 
+# fast_repo: $T/worktree adopts assay (devenv_files yes) and, through the devenv stub, has a fast check `lint` that
+# fails while broken.txt exists, a fast check `fine` and a full check `slow` that fails; the rule list holds the example
+# fast-checks rule, ASSAY_AGENT is set, and the guard runs from outside the devenv.
+fast_repo() {
+	checkouts
+	cd "$T/worktree" || return 1
+	devenv_files yes
+	check lint 'test ! -e broken.txt || { echo "broken.txt is broken"; exit 1; }' --fast
+	check fine true --fast
+	check slow false
+	outside_devenv
+	example_rules fast-checks
+	export ASSAY_AGENT=claude-code
+}
+fast_message='A fast check fails on your uncommitted edits: fix them before you stop.'
+# devenv_calls <n>: the devenv stub ran n times.
+devenv_calls() {
+	local calls=0
+	if [ -f "$DEVENV_STUB_CALLS" ]; then calls=$(wc -l <"$DEVENV_STUB_CALLS"); fi
+	echo "devenv ran $calls times, expected $1"
+	[ "$calls" -eq "$1" ]
+}
+
+@test "checks-fast: an uncommitted edit that fails a fast check blocks once, naming it; stop_hook_active, nothing" {
+	fast_repo
+	echo broken >broken.txt
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr"
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	reason=$(jq -r 'select(.decision == "block") | .reason' <<<"$output")
+	[[ $reason == "$fast_message"$'\n'"  $T/worktree: assay check --fast failed: lint"$'\n'"  rerun: assay check lint"$'\n\n'"Why: "* ]]
+	# Only the fast set ran, once, through the repo's devenv from its top level.
+	[[ $reason != *slow* ]]
+	devenv_calls 1
+	[[ $(<"$DEVENV_STUB_CALLS") == "$T/worktree "* ]]
+	guard_stop "$T/worktree" true
+	allowed
+	devenv_calls 1
+	# From a subdirectory, the run is still the worktree's.
+	mkdir sub
+	guard_stop "$T/worktree/sub"
+	jq -e --arg d "$T/worktree: " '.decision == "block" and (.reason | contains($d))' <<<"$output"
+	# The guard's own ASSAY_CONFIG, of a devenv the agent was started in, does not stand for the repo's.
+	export ASSAY_CONFIG=$T/elsewhere.json
+	echo '{"version": 1, "checks": {}, "loosenings": []}' >"$ASSAY_CONFIG"
+	guard_stop "$T/worktree"
+	jq -e '.decision == "block"' <<<"$output"
+}
+
+@test "checks-fast: the same edit fixed, or committed, passes; a clean tree runs nothing" {
+	fast_repo
+	guard_stop "$T/worktree"
+	allowed
+	devenv_calls 0
+	echo fine >fine.txt
+	guard_stop "$T/worktree"
+	allowed
+	devenv_calls 1
+	echo broken >broken.txt
+	guard_stop "$T/worktree"
+	jq -e '.decision == "block"' <<<"$output"
+	rm broken.txt
+	guard_stop "$T/worktree"
+	allowed
+	echo broken >broken.txt
+	git add -A
+	git commit --quiet -m broken
+	guard_stop "$T/worktree"
+	allowed
+	devenv_calls 3
+}
+
+@test "checks-fast: a run over its timeout passes, with a line on stderr" {
+	fast_repo
+	export ASSAY_CONFIG=$DEVENV_STUB_CONFIG
+	check lint 'sleep 20' --fast
+	outside_devenv
+	jq '.rules[0].timeout = 1' "$RULES" >"$T/timeout.json"
+	RULES=$T/timeout.json
+	echo edit >edit.txt
+	SECONDS=0
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr, $SECONDS s"
+	[ "$SECONDS" -lt 10 ]
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	[ "$stderr" = "assay: fast-checks: assay check --fast in $T/worktree ran over its 1s timeout; the turn ends unchecked" ]
+}
+
+@test "checks-fast: a repo that has not adopted assay, or a cwd outside any repo, runs nothing and passes" {
+	fast_repo
+	echo broken >broken.txt
+	# A devenv that does not import assay.
+	printf '%s\n' 'inputs:' '  nixpkgs:' '    url: github:cachix/devenv-nixpkgs/rolling' >devenv.yaml
+	guard_stop "$T/worktree"
+	allowed
+	[ -z "$stderr" ]
+	# No devenv.yaml, or no devenv.nix.
+	git rm --quiet -f devenv.yaml
+	guard_stop "$T/worktree"
+	allowed
+	git checkout --quiet HEAD -- devenv.yaml
+	git rm --quiet devenv.nix
+	guard_stop "$T/worktree"
+	allowed
+	guard_stop "$T"
+	allowed
+	devenv_calls 0
+	# A devenv.yaml yq cannot read imports nothing.
+	git checkout --quiet HEAD -- devenv.nix
+	echo 'imports: [' >devenv.yaml
+	guard_stop "$T/worktree"
+	allowed
+	devenv_calls 0
+}
+
+@test "checks-fast: assay's own local import counts as adopting it; a run that cannot start passes, with a line on stderr" {
+	fast_repo
+	git rm --quiet devenv.yaml
+	mkdir devenv
+	touch devenv/module.nix devenv/defaults.nix
+	printf '%s\n' 'imports:' '  - ./devenv' >devenv.yaml
+	# The stub's devenv sets no ASSAY_CONFIG for it: the repo's assay says it has not adopted assay, exit 2.
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	[[ $stderr == "assay: fast-checks: assay check --fast could not run in $T/worktree (exit 2): assay: the procedure: "* ]]
+	devenv_calls 1
+	# Without module.nix beside it, a local import is some other module.
+	rm devenv/module.nix
+	guard_stop "$T/worktree"
+	allowed
+	devenv_calls 1
+	# devenv itself failing passes too.
+	git checkout --quiet HEAD -- devenv.yaml
+	export DEVENV_STUB_FAIL=1
+	guard_stop "$T/worktree"
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	[[ $stderr == "assay: fast-checks: assay check --fast could not run in $T/worktree (exit 2): "* ]]
+}
+
+@test "checks-fast beside unsaved-work: one reason holds both, the checks run once, and the hits log records the block" {
+	fast_repo
+	jq '.rules += [.rules[0] | .name = "fast-checks-again"]' "$RULES" >"$T/two.json"
+	example_rules save-work
+	jq -s '{version: 1, rules: (.[0].rules + .[1].rules)}' "$RULES" "$T/two.json" >"$T/three.json"
+	RULES=$T/three.json
+	export ASSAY_HITS_LOG=$T/hits.jsonl
+	echo broken >broken.txt
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr"
+	jq -e --arg m "$fast_message" '.decision == "block" and (.reason | startswith("Commit and push")) and
+    (.reason | [scan($m)] | length == 2)' <<<"$output"
+	devenv_calls 1
+	cat "$ASSAY_HITS_LOG"
+	jq -s -e --arg repo "$T/repo" '
+    ([.[] | select(.source == "guard") | {repo, agent, event, tool, rule, decision}] == [
+      {repo: $repo, agent: "claude-code", event: "Stop", tool: null, rule: "save-work", decision: "block"},
+      {repo: $repo, agent: "claude-code", event: "Stop", tool: null, rule: "fast-checks", decision: "block"},
+      {repo: $repo, agent: "claude-code", event: "Stop", tool: null, rule: "fast-checks-again", decision: "block"}])
+    and ([.[] | select(.source == "check") | {mode, failed}] == [{mode: "fast", failed: ["lint"]}])' "$ASSAY_HITS_LOG"
+}
+
 @test "a command rule's match may be a rule file's body: rule, constraints, utils, transform" {
 	cd "$T"
 	export ASSAY_AGENT=claude-code
@@ -346,6 +512,10 @@ fails_open() {
 		'{"version": 1, "rules": [{"name": "a", "on": "path", "match": "*", "message": "m", "who": "people"}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "path", "match": "*", "message": "m", "cwd": "*"}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "dirty", "message": "m"}]}' \
+		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "unsaved-work", "message": "m", "timeout": 5}]}' \
+		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "checks-fast", "message": "m", "timeout": 0}]}' \
+		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "checks-fast", "message": "m", "timeout": 1.5}]}' \
+		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "checks-fast", "message": "m", "timeout": "5"}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "pre-push", "match": "main", "message": "m"}]}' \
 		'{"version": 1, "rules": [{"name": "a b", "on": "path", "match": "*", "message": "m"}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "path", "match": "*", "message": "m"}, {"name": "a", "on": "path", "match": "x", "message": "m"}]}'; do

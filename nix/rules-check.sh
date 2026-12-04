@@ -12,6 +12,9 @@
 #   repo/       its clone, a main checkout on main, pushed; its files have the AGENTS.md / CLAUDE.md shape
 #   worktree/   a linked worktree of repo on agent/example, pushed, its upstream set
 #   local/      a repo with one commit and no remote
+# A stop example with `adopted` commits a devenv.yaml that imports assay/devenv and a devenv.nix into its worktree, and
+# a stand-in devenv on the PATH hands such a repo one fast check, `fixture`, which fails while `failing.txt` exists;
+# `failing` writes that file, uncommitted.
 set -euo pipefail
 
 rules=${1:?usage: rules-check.sh <rules file>}
@@ -34,7 +37,7 @@ def fields:
    path: {path: "string", cwd: "string"},
    "commit-msg": {message: "string"},
    "pre-push": {ref: "string", files: "object"},
-   stop: {uncommitted: "boolean", unpushed: "boolean", remote: "boolean"}};
+   stop: {uncommitted: "boolean", unpushed: "boolean", remote: "boolean", adopted: "boolean", failing: "boolean"}};
 def required: {command: "command", path: "path", "commit-msg": "message"};
 def example_ok($on; $where):
   if type != "object" then fail("\($where): an example is an object")
@@ -96,6 +99,27 @@ mkdir "$template"
 		git init --quiet "$template/local" &&
 		git -C "$template/local" commit --quiet --allow-empty -m init
 } </dev/null >"$work/err" 2>&1 || fail "cannot build the fixture: $(<"$work/err")"
+
+# The stand-in for devenv, which the sandbox lacks: `devenv shell -- <command>...` in a repo whose devenv.yaml imports
+# assay/devenv runs the command as assay's module would, with ASSAY_CONFIG naming a configuration of one fast check.
+# Its shebang names bash itself, and it needs no grep: the sandbox has neither /usr/bin/env nor grep.
+# shellcheck disable=SC2016 # the stand-in's own variables
+{
+	mkdir "$work/bin" &&
+		jq -n '{version: 1, checks: {fixture: {fast: true, enable: true, requires: null, coverage: null,
+      exec: "test ! -e failing.txt || { echo failing.txt fails the fixture check; exit 1; }"}},
+      coverage: {newCode: 80}, loosenings: []}' >"$work/fast-config.json" &&
+		printf -v config_word '%q' "$work/fast-config.json" &&
+		printf '%s\n' "#!$BASH" 'set -euo pipefail' \
+			'[ "${1:-}" = shell ] && [ "${2:-}" = -- ] || { echo "devenv stand-in: unexpected arguments: $*" >&2; exit 64; }' \
+			'shift 2' \
+			'if [ -f devenv.yaml ]; then' \
+			"  case \$'\\n'\"\$(<devenv.yaml)\"\$'\\n' in *\$'\\n  - assay/devenv\\n'*) export ASSAY_CONFIG=$config_word ;; esac" \
+			'fi' \
+			'exec "$@"' >"$work/bin/devenv" &&
+		chmod +x "$work/bin/devenv"
+} || fail "cannot write the stand-in devenv in $work/bin"
+export PATH=$work/bin:$PATH
 
 # fixture: a fresh copy of the fixture, its root in `root`.
 examples=0
@@ -188,7 +212,7 @@ hook_says() {
 
 # run_example <on> <example>: the example through its entrypoint in a fresh fixture; sets answer (empty when allowed).
 run_example() {
-	local on=$1 ex=$2 cwd files event flags remote uncommitted unpushed file tip ref
+	local on=$1 ex=$2 cwd files event flags remote uncommitted unpushed adopted failing file tip ref
 	fixture
 	answer=
 	case $on in
@@ -206,10 +230,24 @@ run_example() {
 		guard_says "$event"
 		;;
 	stop)
-		flags=$(jq -r '[.remote != false, .uncommitted == true, .unpushed == true] | @tsv' <<<"$ex") ||
-			fail "cannot read the example $ex"
-		read -r remote uncommitted unpushed <<<"$flags"
+		flags=$(jq -r '[.remote != false, .uncommitted == true, .unpushed == true, .adopted == true, .failing == true]
+      | @tsv' <<<"$ex") || fail "cannot read the example $ex"
+		read -r remote uncommitted unpushed adopted failing <<<"$flags"
 		if [ "$remote" = true ]; then cwd=$root/worktree; else cwd=$root/local; fi
+		if [ "$adopted" = true ]; then
+			{
+				echo '{ }' >"$cwd/devenv.nix" &&
+					printf '%s\n' 'inputs:' '  assay:' '    url: github:eff3ct0/assay' 'imports:' '  - assay/devenv' \
+						>"$cwd/devenv.yaml" &&
+					git -C "$cwd" add devenv.nix devenv.yaml &&
+					git -C "$cwd" commit --quiet -m devenv &&
+					# As if pushed: every copy of the fixture shares the template's origin.git, which nothing pushes to.
+					if [ "$remote" = true ]; then git -C "$cwd" update-ref refs/remotes/origin/agent/example HEAD; fi
+			} </dev/null >"$work/err" 2>&1 || fail "cannot adopt assay in $cwd: $(<"$work/err")"
+		fi
+		if [ "$failing" = true ]; then
+			echo broken >"$cwd/failing.txt" || fail "cannot write $cwd/failing.txt"
+		fi
 		if [ "$uncommitted" = true ]; then
 			echo draft >"$cwd/uncommitted.txt" || fail "cannot write $cwd/uncommitted.txt"
 		fi

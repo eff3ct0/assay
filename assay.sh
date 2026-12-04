@@ -15,6 +15,12 @@ if [ -n "${assay_tools:-}" ]; then PATH=$assay_tools:$PATH; fi
 
 # The whole fast set's budget, in seconds, with a warm cache. Going over it fails nothing.
 fast_budget=5
+# How long a checks-fast stop rule lets `assay check --fast` run through the repo's devenv, in seconds, unless the rule
+# sets its own timeout: a warm run fits, a cold devenv shell does not, and the turn then ends unchecked.
+fast_timeout=30
+# This script, which the guard runs again as `assay check --fast`; absolute, since the guard enters the event's cwd.
+assay_self=${BASH_SOURCE[0]}
+if [[ $assay_self != /* ]]; then assay_self=$PWD/$assay_self; fi
 # Check names become log file names.
 name_re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 # qlty's smells, which the configuration's findings.smells may set.
@@ -3697,8 +3703,8 @@ def rule_ok($i):
   elif .on != "command" and (.match | text | not) then fail("rule \($n): match must be a non-empty string")
   elif .on == "pre-push" and (.match | IN("agent-branch", "agents-md") | not) then
     fail("rule \($n): a pre-push rule matches agent-branch or agents-md, not \(.match | tojson)")
-  elif .on == "stop" and .match != "unsaved-work" then
-    fail("rule \($n): a stop rule matches unsaved-work, not \(.match | tojson)")
+  elif .on == "stop" and (.match | IN("unsaved-work", "checks-fast") | not) then
+    fail("rule \($n): a stop rule matches unsaved-work or checks-fast, not \(.match | tojson)")
   elif (.message | line | not) then fail("rule \($n): message must be one non-empty line")
   elif .note != null and (.note | type) != "string" then fail("rule \($n): note must be a string")
   elif .who != null and (.who | IN("agents", "everyone") | not) then
@@ -3711,6 +3717,9 @@ def rule_ok($i):
     fail("rule \($n): workspaceRoot needs an absolute path and a main-checkout predicate")
   elif .fileContent != null and (.on != "command" or (.fileContent | text | not)) then
     fail("rule \($n): fileContent belongs to a command rule, a regex")
+  elif .timeout != null and (.on != "stop" or .match != "checks-fast" or
+    (.timeout | type != "number" or . != floor or . < 1)) then
+    fail("rule \($n): timeout belongs to a checks-fast stop rule, a whole number of seconds from 1")
   else . end;
 [inputs]
 | if length != 1 then fail("expected one JSON document, found \(length)") else .[0] end
@@ -3728,7 +3737,8 @@ def rule_ok($i):
         else {rule: .match} | tojson end | @sh))",
       "r_message+=(\(.message | @sh)) r_note+=(\(.note // "" | @sh))",
       "r_workspace+=(\(.workspaceRoot // "" | @sh))",
-      "r_cwd+=(\(.cwd // "" | @sh)) r_file_content+=(\(.fileContent // "" | @sh))"),
+      "r_cwd+=(\(.cwd // "" | @sh)) r_file_content+=(\(.fileContent // "" | @sh))",
+      "r_timeout+=(\(.timeout // "" | tostring | @sh))"),
   "rules_loaded=1"
 JQ
 
@@ -3741,6 +3751,8 @@ r_note=()
 r_workspace=()
 r_cwd=()
 r_file_content=()
+# A checks-fast rule's timeout in seconds; empty for the default, fast_timeout.
+r_timeout=()
 rules_loaded=0
 rules_file=
 
@@ -4058,6 +4070,82 @@ unsaved_work() {
 	if [ ${#what[@]} -gt 1 ]; then unsaved+=" and ${what[1]}"; fi
 }
 
+# adopts_assay <dir>: the repo whose top level is <dir> has adopted assay, as its files say without entering devenv: a
+# devenv.nix, and a devenv.yaml whose imports list assay's module, as assay/devenv (the input README names) or as a
+# local directory that holds it (module.nix and defaults.nix, as assay's own ./devenv).
+adopts_assay() {
+	local dir=$1 imports imp
+	[ -f "$dir/devenv.nix" ] && [ -f "$dir/devenv.yaml" ] || return 1
+	command -v yq >/dev/null || die "cannot find yq on the PATH"
+	# A devenv.yaml yq cannot read imports nothing; devenv would reject it anyway.
+	imports=$(yq -r '.imports // [] | .[] | select(tag == "!!str")' "$dir/devenv.yaml" 2>/dev/null) || return 1
+	while IFS= read -r imp; do
+		imp=${imp%/}
+		if [ "$imp" = assay/devenv ]; then return 0; fi
+		if [[ $imp == ./* || $imp == ../* ]] && [ -f "$dir/$imp/module.nix" ] && [ -f "$dir/$imp/defaults.nix" ]; then
+			return 0
+		fi
+	done <<<"$imports"
+	return 1
+}
+
+# The fast checks' run that checks-fast rules share: run once per event; fast_failed holds what failed, empty when
+# they passed or did not run.
+fast_ran=
+fast_failed=()
+# run_fast <rule>: when the cwd is in a worktree that differs from HEAD (untracked files included), in a repo that has
+# adopted assay, run `assay check --fast` from the worktree's top level through the repo's devenv: this script again,
+# with the PATH the guard was called with and ASSAY_CONFIG unset, so that it delegates. The rule's timeout bounds it.
+# A failing check sets fast_failed to the worktree and the failing checks, then the command that reruns them. A run
+# over its timeout, or one that cannot run (exit 2: devenv fails, or its devenv does not set ASSAY_CONFIG), passes and
+# says so on stderr: the guard fails open.
+run_fast() {
+	local i=$1 inside top status secs timeout_bin out rc=0 line last rerun=""
+	local -a names=()
+	fast_ran=1
+	inside=$(git rev-parse --is-inside-work-tree 2>/dev/null) || return 0
+	[ "$inside" = true ] || return 0
+	top=$(git rev-parse --show-toplevel) || die "cannot find the top level of $PWD"
+	adopts_assay "$top" || return 0
+	# No optional locks: the guard runs beside the agent's own git commands.
+	status=$(git --no-optional-locks status --porcelain --untracked-files=normal) ||
+		die "cannot read the status of $top"
+	[ -n "$status" ] || return 0
+	timeout_bin=$(command -v timeout) || die "cannot find timeout on the PATH"
+	secs=${r_timeout[$i]:-$fast_timeout}
+	tmp_file out
+	cd "$top" || die "cannot enter $top"
+	(
+		unset ASSAY_CONFIG
+		PATH=$caller_path exec "$timeout_bin" -k 2 "$secs" "$BASH" "$assay_self" check --fast
+	) </dev/null >"$out" 2>&1 || rc=$?
+	last=$(awk 'NF { l = $0 } END { print l }' "$out") || last=
+	case $rc in
+	0) ;;
+	1)
+		# Each check's line, up to the first failure's section, whose output may hold anything; the rerun, from the
+		# last line.
+		while IFS= read -r line; do
+			if [[ $line == "--- FAIL "* ]]; then break; fi
+			if [[ $line =~ ^FAIL\ ([^ ]+)\ [0-9]+\.[0-9]+s ]]; then names+=("${BASH_REMATCH[1]}"); fi
+		done <"$out"
+		if [[ $last =~ \;\ rerun:\ (.+)$ ]]; then rerun=${BASH_REMATCH[1]}; fi
+		if [ ${#names[@]} -gt 0 ]; then
+			printf -v line '%s, ' "${names[@]}"
+			fast_failed=("$top: assay check --fast failed: ${line%, }" "rerun: ${rerun:-assay check ${names[*]}}")
+		else
+			fast_failed=("$top: assay check --fast failed: $last" "rerun: ${rerun:-assay check --fast}")
+		fi
+		;;
+	124 | 137)
+		echo "assay: ${r_name[$i]}: assay check --fast in $top ran over its ${secs}s timeout; the turn ends unchecked" >&2
+		;;
+	*)
+		echo "assay: ${r_name[$i]}: assay check --fast could not run in $top (exit $rc): $last" >&2
+		;;
+	esac
+}
+
 # guard_stop: the stop rules over the session's cwd, once per turn: Claude Code sets stop_hook_active when a Stop hook
 # already kept the turn going.
 guard_stop() {
@@ -4066,8 +4154,15 @@ guard_stop() {
 	[ -n "$ev_cwd" ] && [ -d "$ev_cwd" ] || finish 0
 	active_rules stop
 	for i in "${active[@]}"; do
-		# unsaved-work, the only stop match.
-		if unsaved_work; then violate "$i" "$unsaved"; fi
+		case ${r_match[$i]} in
+		unsaved-work)
+			if unsaved_work; then violate "$i" "$unsaved"; fi
+			;;
+		checks-fast)
+			if [ -z "$fast_ran" ]; then run_fast "$i"; fi
+			if [ ${#fast_failed[@]} -gt 0 ]; then violate "$i" "${fast_failed[@]}"; fi
+			;;
+		esac
 	done
 	if [ ${#violated[@]} -gt 0 ]; then guard_answer block; fi
 	finish 0

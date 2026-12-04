@@ -745,6 +745,7 @@ security boundary: matching command text can be evaded (`bash -c`, variables), a
 | `workspaceRoot` | Optional absolute directory for a `main-checkout` path match or command `cwd`. The physical checkout root must equal this directory or be inside it. |
 | `cwd`           | A `command` rule only: a glob or `main-checkout`; the rule runs only when the event's cwd matches it.                                                |
 | `fileContent`   | A `command` rule only: a regex over the file the match binds to `$FILE` (below).                                                                     |
+| `timeout`       | A `checks-fast` stop rule only: how long `assay check --fast` may run, in whole seconds (default 30).                                                |
 | `deny`          | Examples the rule must deny, at least one: the corrected command, path, message, push or state.                                                      |
 | `allow`         | Examples the rule must let through, at least one: its fix, plus a near miss.                                                                         |
 
@@ -782,8 +783,24 @@ By `on`:
     Tags and other refs pass.
   - `agents-md`: every pushed branch tip's tree has the `AGENTS.md` / `CLAUDE.md` shape of the
     [`agents-md`](#built-in-checks) check, read from the tree, in every repo.
-- `stop`, by `assay guard` on a `Stop` event: `match` is `unsaved-work`, a session whose cwd is in a worktree with
-  uncommitted changes (untracked files included) or, when the repo has a remote, commits on no remote-tracking branch.
+- `stop`, by `assay guard` on a `Stop` event: `match` names what keeps the turn going.
+  - `unsaved-work`: the session's cwd is in a worktree with uncommitted changes (untracked files included) or, when
+    the repo has a remote, commits on no remote-tracking branch.
+  - `checks-fast`: a fast check fails on the worktree's uncommitted edits. When the session's cwd is in a worktree
+    that differs from `HEAD` (untracked files included), in a repo that has adopted assay, the guard runs
+    `assay check --fast` from the worktree's top level through the repo's devenv (the `assay` it pins), with
+    `ASSAY_CONFIG` unset whatever the agent's environment holds. Adopted, as the guard reads it without entering
+    devenv: a `devenv.nix` beside a `devenv.yaml` whose `imports` list `assay/devenv`, or a local directory holding
+    assay's module (`module.nix` and `defaults.nix`, as assay's own `./devenv`). A clean worktree, a repo that has
+    not adopted assay and a cwd outside any repo run nothing. A failing check blocks, the detail lines naming the
+    worktree and each failing check, then the command that reruns them (`rerun: assay check lint`). The run has
+    `timeout` seconds, 30 unless the rule says otherwise: a warm devenv adds well under a second to the fast set's
+    5-second budget, a cold `devenv shell` (the first in a new worktree) takes minutes, and a run over it passes with
+    `assay: <rule>: assay check --fast in <worktree> ran over its <n>s timeout; the turn ends unchecked` on stderr.
+    A run that cannot start (devenv fails, or its devenv sets no `ASSAY_CONFIG`) passes too, with
+    `assay: <rule>: assay check --fast could not run in <worktree> (exit <n>): <its last line>`. The checks run once
+    per event, however many `checks-fast` rules there are; the commit hook already runs them at commit time, and this
+    covers the turns that end with edits nobody committed.
 
 Examples are strings or attribute sets. A string stands for a `command`'s command, a `path`'s path, a
 `commit-msg`'s message or a `pre-push`'s pushed ref; an attribute set says more:
@@ -794,9 +811,12 @@ Examples are strings or attribute sets. A string stands for a `command`'s comman
 | `path`       | `path`; `cwd`                                                                                   |
 | `commit-msg` | `message`                                                                                       |
 | `pre-push`   | `ref` (default `refs/heads/agent/example`); `files`, the tip's files over a tree with the shape |
-| `stop`       | `uncommitted`, `unpushed`, `remote` (default `true`): the session's worktree; no string form    |
+| `stop`       | `uncommitted`, `unpushed`, `remote` (default `true`), `adopted`, `failing`; no string form      |
 
-In `files`, `null` removes a file.
+In `files`, `null` removes a file. A `stop` example's fields are booleans that describe the session's worktree:
+`uncommitted` leaves an uncommitted file, `unpushed` a commit on no remote, `remote = false` runs it in a repo with no
+remote; `adopted` commits a `devenv.yaml` importing `assay/devenv` and a `devenv.nix`, and `failing` leaves an
+uncommitted `failing.txt`, which the fixture's fast check rejects.
 
 ### `assay guard --rules <file>`
 
@@ -807,11 +827,11 @@ In `files`, `null` removes a file.
   `notebook_path`. Other tools and events pass.
 - Allow: no output, exit 0. Deny: exit 0 and
   `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "<reason>"}}`.
-- `Stop`: when a `stop` rule finds unsaved work, the guard keeps the turn going once with
+- `Stop`: when a `stop` rule finds unsaved work or a failing fast check, the guard keeps the turn going once with
   `{"decision": "block", "reason": "<reason>"}`; with `stop_hook_active` set, a Stop hook already did, and it answers
-  nothing.
-- The reason holds every violated rule: its message, a detail line (the path, or the worktree and what is unsaved),
-  and its note after a blank line.
+  nothing and runs nothing.
+- The reason holds every violated rule: its message, its detail lines (the path; the worktree and what is unsaved; or
+  the worktree, the failing checks and the command that reruns them), and its note after a blank line.
 - It fails open: on its own error (a rules file it cannot read or use, an event that is not JSON, no ast-grep), exit 1
   with an `assay:` message on stderr, which Claude Code shows without blocking. Never exit 2, which would block. It
   sits in front of every tool call, including the ones that would repair it.
@@ -850,7 +870,11 @@ and is in no repository:
 - `repo/`: its clone, a main checkout on `main`, pushed, whose files have the `AGENTS.md` / `CLAUDE.md` shape;
 - `worktree/`: a linked worktree of `repo` on `agent/example`, pushed, its upstream set; `pre-push` examples push
   from it, and `stop` examples run in it;
-- `local/`: a repo with one commit and no remote, where a `stop` example with `remote = false` runs.
+- `local/`: a repo with one commit and no remote, where a `stop` example with `remote = false` runs;
+- a stand-in for devenv on the PATH, since the sandbox has none: `devenv shell -- <command>` in a repo whose
+  `devenv.yaml` imports `assay/devenv` runs the command with `ASSAY_CONFIG` naming a configuration of one fast check,
+  `fixture`, which fails while `failing.txt` exists. A `stop` example with `adopted` and `failing` is the edit that
+  fails it.
 
 For rules with `workspaceRoot`, the harness substitutes its own `workspace/` for the configured root. Use
 `workspace/repo` for the main checkout, `alias` for a symlink to it, `workspace/worktree` for its linked worktree,

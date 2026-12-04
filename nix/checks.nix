@@ -627,6 +627,24 @@ let
       ];
     };
   };
+  fastRule = rule // {
+    on = "stop";
+    match = "checks-fast";
+    timeout = 60;
+    deny = [
+      {
+        adopted = true;
+        failing = true;
+      }
+    ];
+    allow = [ { } ];
+  };
+  timedHome = homeWith {
+    programs.assay = {
+      enable = true;
+      rules = [ fastRule ];
+    };
+  };
   withoutGit = homeWith {
     programs.git.enable = lib.mkForce false;
     programs.assay.enable = true;
@@ -688,6 +706,11 @@ let
           }
         )
       ];
+    "a timeout on a stop rule other than checks-fast fails evaluation" =
+      !rulesEvaluate [ (fastRule // { match = "unsaved-work"; }) ];
+    "a timeout under one second fails evaluation" = !rulesEvaluate [ (fastRule // { timeout = 0; }) ];
+    "a stop example's adopted and failing are booleans" =
+      !rulesEvaluate [ (fastRule // { deny = [ { failing = "yes"; } ]; }) ];
     "an example with a field its kind lacks fails evaluation" =
       !rulesEvaluate [ (rule // { deny = [ { path = "x"; } ]; }) ];
     "a command match with a rule key takes a rule file's body only" =
@@ -896,6 +919,9 @@ in
         jq -S . ${rulesFile} >rendered.json
         jq -e '[.rules[] | [.on, .workspaceRoot]] == [["command", "/workspace"], ["path", "/workspace"]]' \
           ${scopedHome.config.programs.assay.rulesFile}
+        # A timeout is rendered where it is set, and only there.
+        jq -e '[.rules[] | .timeout] == [60]' ${timedHome.config.programs.assay.rulesFile}
+        jq -e '[.rules[] | has("timeout")] | any | not' ${rulesFile}
         jq -S . ${../test/rules/example.json} >example.json
         diff rendered.json example.json || {
           echo "FAIL: the rendered rules differ from test/rules/example.json" >&2
