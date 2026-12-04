@@ -35,9 +35,11 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
    `"…" ignore {`; F4 munit options after `.tag`; F5 markers in multi-line comments and strings). All fixed; left as
    is on purpose: the closing line's wording (unchanged output), `from unittest import skip`, `it .only(` with a
    space or split over lines, a Scala `def ignore(`, a bats heredoc line `skip`.
-5. Recheck critic (the last round): F1 to F5 fixed, no regression for the existing suppressions, but one new failure,
-   left open for p3rkins: the code view does not know JavaScript regex literals, so one holding `/*` or a backtick
-   (`p.replace(/\/*$/, "")`) opens a block comment or a template literal that hides every later skip and `.only` in
-   the file. Recommended fix: recognise a regex literal where a `/` starts an operand (after `(`, `,`, `=`, `:`,
-   `[`, `!`, `&`, `|`, `?`, `{`, `}`, `;`, `return`, or at the line start) and blank it as a string, or carry an open
-   block comment or template literal to the next line only when the line holds no other `/`. Needs its own critic.
+5. Recheck critic (the last round of that round): F1 to F5 fixed, no regression for the existing suppressions, but one
+   new failure: the code view did not know JavaScript regex literals, so one holding `/*` or a backtick
+   (`p.replace(/\/*$/, "")`) opened a block comment or a template literal that hid every later skip and `.only` in the
+   file. Left open in cb40328 and reported on PR #59.
+6. p3rkins (relayed): «si algun agente necesita preguntarme algo, que haga lo que recomiende», so the recommendation is
+   taken in a new round: `code_view` blanks a regex literal as a string where a `/` starts an operand (`regex_start`,
+   `regex_end`); test "a JavaScript regex literal is no comment and no template literal" (fails without the fix).
+7. New round: a fresh critic, then one recheck; update the PR body; remove this file once the last critic passes.

@@ -1054,6 +1054,13 @@ function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
       out = out (keep ? "/*" : "  "); i++; q = "*/"
       continue
     }
+    # A JavaScript regex literal, blanked as a string, so that a "/*" or a backtick in it opens nothing.
+    if (lang == "js" && c == "/" && substr(s, i + 1, 1) != "/" && regex_start(out) && (e = regex_end(s, i))) {
+      t = substr(s, i + 1, e - i - 1)
+      gsub(/[^ \t]/, "x", t)
+      out = out "/" t "/"; i = e
+      continue
+    }
     e = 0
     if (hash_lang(lang)) {
       if (c == "#" && (lang == "py" || i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) e = n
@@ -1065,6 +1072,26 @@ function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
   }
   cv_end = (q == "*/" || q == "`" || length(q) == 3) ? q : ""
   return out
+}
+# regex_start(out): a "/" after out, the code view so far, starts an operand, and so a regex literal rather than a
+# division: at the start of the line, after an operator or an opening bracket, or after a keyword such as return.
+function regex_start(out) {
+  sub(/[ \t]+$/, "", out)
+  if (out == "" || out ~ /[-(,=:[!&|?{};+*%<>~^]$/) return 1
+  return out ~ /(^|[^a-z0-9_$])(return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/
+}
+# regex_end(s, i): where the regex literal that starts at position i of s ends, at its closing "/" outside a
+# character class; 0 when the line has none, and so the "/" is no regex literal.
+function regex_end(s, i,   j, ch, class) {
+  class = 0
+  for (j = i + 1; j <= length(s); j++) {
+    ch = substr(s, j, 1)
+    if (ch == "\\") j++
+    else if (ch == "[") class = 1
+    else if (ch == "]") class = 0
+    else if (ch == "/" && !class) return j
+  }
+  return 0
 }
 # depth(c): how many more brackets c opens than it closes.
 function depth(c,   o) {

@@ -616,3 +616,22 @@ EOF
 	found=$(problems)
 	[[ $found == "suite:3: skip gives no reason"* ]]
 }
+
+@test "a JavaScript regex literal is no comment and no template literal: the markers after it are read" {
+	start
+	cat >url.test.ts <<'EOF'
+const trim = (p: string) => p.replace(/\/*$/, "");
+const tick = /`/;
+const half = total / 2 / count;
+describe("urls", () => {
+  it.only("trims", () => expect(trim("a/")).toBe("a"));
+  it.skip("keeps", () => {});
+});
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected=$(printf '%s\n' 'url.test.ts:5: it.only' 'url.test.ts:6: it.skip')
+	[ "$actual" = "$expected" ]
+}
