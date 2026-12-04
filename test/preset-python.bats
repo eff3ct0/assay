@@ -444,14 +444,17 @@ EOF
 	"$assay" preset >/dev/null
 	python_version_3 pytest coverage hypothesis deptry
 	sed -i 's/"7 days"/"3 days"/' "$assay_presets/python/3.manifest.toml"
+	# A new key whose value holds a backslash is written as TOML reads it back.
+	echo "cache-dir = 'C:\cache'" >>"$assay_presets/python/3.manifest.toml"
 	: >"$UV_STUB_CALLS"
 	run --separate-stderr "$assay" preset
 	echo "$output"
 	[ "$status" -eq 0 ]
-	output_is 'set pyproject.toml [tool.uv] exclude-newer = "3 days"' 'wrote .assay-preset.json'
+	output_is 'set pyproject.toml [tool.uv] exclude-newer = "3 days"' \
+		'set pyproject.toml [tool.uv] cache-dir = "C:\\cache"' 'wrote .assay-preset.json'
 	holds "$UV_STUB_CALLS" lock
 	sed -n '/^\[tool\.uv\]$/,/^$/p' pyproject.toml >"$T/uv"
-	holds "$T/uv" '[tool.uv]' 'exclude-newer = "3 days"'
+	holds "$T/uv" '[tool.uv]' 'cache-dir = "C:\\cache"' 'exclude-newer = "3 days"'
 	# A repo that set its own value keeps it.
 	echo '{"python": 2}' >.assay-preset.json
 	sed -i 's/"3 days"/"1 day"/' pyproject.toml

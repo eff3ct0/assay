@@ -2076,8 +2076,10 @@ write_setting() {
 			printf '\n%s\n%s\n' "$1" "$2"
 		} >"$next" || die "cannot write $next"
 	else
-		# Lines compare without their blanks, and a header line without its comment.
-		awk -v table="$1" -v line="$2" -v key="${2%% = *}=" -v mode="$mode" '
+		# Lines compare without their blanks, and a header line without its comment. The values go through the
+		# environment, where awk leaves their backslashes alone.
+		table=$1 line=$2 key="${2%% = *}=" mode=$mode awk '
+			BEGIN { table = ENVIRON["table"]; line = ENVIRON["line"]; key = ENVIRON["key"]; mode = ENVIRON["mode"] }
 			{ h = $0; gsub(/[ \t]/, "", h) }
 			h ~ /^\[/ { sub(/#.*/, "", h); inside = (h == table) }
 			!done && inside && mode == "insert" && h == table { print; print line; done = 1; next }
@@ -2124,7 +2126,7 @@ apply_settings() {
 	cat -- "$log" >&2
 	cat -- "$backup" >"$manifest" || die "cannot put $manifest back"
 	die "$manager lock failed (exit $rc) with the settings $lang's preset $span_to sets in $manifest, so assay put it back" \
-		"as it was: make the project lock with them, as uv's output says, and retry assay preset"
+		"as it was: make the project lock with them, as $manager's output says, and retry assay preset"
 }
 
 # write_record: recorded into the record, its keys sorted, as jq prints it (which is how oxfmt formats JSON).
