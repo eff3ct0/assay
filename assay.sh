@@ -2041,8 +2041,10 @@ plan_dependencies() {
 	plan_lines[$lang]=${plan_lines[$lang]:-}
 	plan_lines[$lang]=${plan_lines[$lang]%$'\n'}
 	if [ -n "${plan_lines[$lang]}" ] && ! PATH=$caller_path command -v "$manager" >/dev/null; then
+		local language=$lang
+		if [ "$lang" = typescript ]; then language=javascript; fi
 		die "cannot find $manager on the PATH, which adds $lang's development dependencies: turn on" \
-			"languages.$lang.$manager.enable in devenv.nix"
+			"languages.$language.$manager.enable in devenv.nix"
 	fi
 }
 

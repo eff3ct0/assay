@@ -66,26 +66,35 @@ vitest 5.1.2, knip 6.48.0 (6.51.1 held back by the cooldown), fast-check 4.11.0,
 1. `oxlint-tsgolint` is not a development dependency: nixpkgs' oxlint brings the tsgolint it was built with, and as a
    dependency knip fails the preset's own tree on it. `@types/node` takes its place (six dependencies still), with
    `"types": ["node"]` in `tsconfig.json`.
-2. "To decide", what replaces eslint-plugin-sonarjs: Oxlint's `correctness` and `suspicious` categories at `error`;
-   complexity stays qlty's smells.
+2. "To decide", what replaces eslint-plugin-sonarjs: Oxlint's `correctness` and `suspicious` categories at `error`
+   (without `no-underscore-dangle`); complexity stays qlty's smells.
 3. `.oxlintrc.json`: the categories above, and on TypeScript files the rules of typescript-eslint 8.74's
    `strictTypeChecked` that Oxlint has (all but `no-unsafe-class-instance-assignment`), with its options, plus
    eslint-recommended's TypeScript overrides (`no-var`, `prefer-const`, `prefer-rest-params`, `prefer-spread`).
-4. The checks follow `languages.javascript.directory`: each requires `<dir>/package.json` and runs from `<dir>`, and
-   `assay preset typescript` writes there (the config gains the preset's directory). The preset applies with
-   `languages.javascript.enable` (the config's language `javascript` takes the preset `typescript`).
+4. The checks follow `languages.javascript.directory`: each requires `<dir>/package.json` and runs from `<dir>`
+   (osv from the root on `<dir>/pnpm-lock.yaml`), and `assay preset typescript` writes there; the module passes the
+   directory in the config's `presetDirectories`. The preset applies with `languages.javascript.enable` (the config's
+   language `javascript` takes the preset `typescript`; `typescript` alone takes none).
 5. Names: `oxlint`, `knip`, `dependency-cruiser` (off) fast; `oxlint-type-aware`, `vitest` (coverage),
    `osv-scanner-typescript` full (Python's is `osv-scanner`: one attrset).
-6. `assay preset` writes a language's files before its dependencies, so `pnpm-workspace.yaml`'s cooldown holds for
-   the preset's own `pnpm add -D`.
-7. The preset's `pnpm-workspace.yaml` keeps the issue's two keys; `pnpm init`'s pin is documented, and the fixture
-   drops it, as the adopting repos have none.
+6. `assay preset` writes a language's files before its dependencies, so that `pnpm-workspace.yaml`'s cooldown holds
+   for the preset's own `pnpm add -D`; a package manager failure removes the files the run wrote for that language.
+7. The preset's `pnpm-workspace.yaml` keeps the issue's two keys; `pnpm init`'s pin of the newest pnpm is documented
+   (README), and the fixture drops it, as the adopting repos have none.
+8. pnpm upgrades: a preset spec `<name>@<major>` leaves a `devDependencies` range within that major alone, upgrades
+   one outside it, and is refused for a package in the project's own dependencies.
+9. The fixture uses the nixpkgs of assay's `devenv.lock` (devenv-nixpkgs), not the flake's, whose oxlint 1.65 has
+   tsgolint 0.23.
+
+Timing, once (hyperfine, 10 runs, the fixture with one module and one test): `oxlint-type-aware` 0.113 s; ESLint 10.15
+with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (TypeScript 6.0.3) 0.478 s = 1.401 s.
 
 ## Remaining steps
 
-- [ ] `devenv/languages/typescript.nix`, `devenv/bin/assay-vitest`, defaults wiring, config `presetDirectories`.
-- [ ] `preset/typescript/1/` (six files) and `1.dependencies`; `assay.sh` pnpm manager, applies, reads, directory.
-- [ ] Tests: `test/defaults/*.json` and `test/builtin.bats`, `test/preset-typescript.bats` (pnpm stub),
-      `test/defaults.bats` (assay-vitest), `test/devenv/typescript.bats` (the fixture), timings vs ESLint.
-- [ ] Docs: README, preset/README.md, GLOSSARY.md if a term is new, AGENTS.md, docs/adoption.md.
-- [ ] Critic, fixes, recheck; PR with `Closes #8`.
+- [x] `devenv/languages/typescript.nix`, `devenv/bin/assay-vitest`, defaults wiring, config `presetDirectories`.
+- [x] `preset/typescript/1/` (six files) and `1.dependencies`; `assay.sh` pnpm manager, applies, reads, directory.
+- [x] Tests: `test/defaults/*.json`, `test/builtin.bats`, `test/preset-typescript.bats` (pnpm stub),
+      `test/defaults.bats` (assay-vitest), `test/devenv/typescript.bats` (the fixture), `nix/checks.nix`.
+- [x] Docs: README, preset/README.md, GLOSSARY.md, AGENTS.md, docs/adoption.md.
+- [ ] Green: `nix flake check`, `bats test/devenv/typescript.bats`, `devenv test`; then the critic, fixes, recheck;
+      PR with `Closes #8`.

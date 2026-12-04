@@ -196,10 +196,18 @@ let
     import ../devenv/languages/nix.nix args
     // import ../devenv/languages/bash.nix args
     // import ../devenv/languages/python.nix args
+    // import ../devenv/languages/typescript.nix args
   );
   nixRepo = withLanguages { languages.nix.enable = true; };
   shellRepo = withLanguages { languages.shell.enable = true; };
   pythonRepo = withLanguages { languages.python.enable = true; };
+  typescriptRepo = withLanguages { languages.javascript.enable = true; };
+  typescriptFrontend = withLanguages {
+    languages.javascript = {
+      enable = true;
+      directory = "./frontend";
+    };
+  };
   # Each check's name with what `assay check --list` shows of it: fast or not, and what it requires and covers.
   listed =
     config:
@@ -222,6 +230,24 @@ let
     enable = true;
     requires = "pyproject.toml";
     coverage = null;
+  };
+
+  typescriptCheck = requires: fast: {
+    inherit fast requires;
+    enable = true;
+    coverage = null;
+  };
+  typescriptListed = requires: {
+    oxlint = typescriptCheck requires true;
+    knip = typescriptCheck requires true;
+    dependency-cruiser = typescriptCheck requires true // {
+      enable = false;
+    };
+    oxlint-type-aware = typescriptCheck requires false;
+    vitest = typescriptCheck requires false // {
+      coverage = "$ASSAY_DIR/vitest/lcov.info";
+    };
+    osv-scanner-typescript = typescriptCheck requires false;
   };
 
   expectations = {
@@ -356,6 +382,44 @@ let
         pytest = ''assay-pytest "$ASSAY_DIR/pytest"'';
         osv-scanner = "assay builtin osv-scanner uv.lock";
       };
+    "TypeScript's defaults, on with languages.javascript: oxlint and knip fast, dependency-cruiser fast and off, oxlint-type-aware, vitest with its coverage report and osv-scanner-typescript full, each requiring package.json" =
+      listed typescriptRepo == typescriptListed "package.json";
+    "TypeScript's commands" =
+      lib.mapAttrs (_: c: c.exec) typescriptRepo.assay.checks == {
+        oxlint = "oxlint --deny-warnings --no-error-on-unmatched-pattern";
+        knip = "knip --no-progress";
+        oxlint-type-aware = "oxlint --type-aware --type-check --deny-warnings --report-unused-disable-directives-severity=error --no-error-on-unmatched-pattern";
+        vitest = ''assay-vitest "$ASSAY_DIR/vitest"'';
+        osv-scanner-typescript = "assay builtin osv-scanner pnpm-lock.yaml";
+        dependency-cruiser = "assay-depcruise";
+      };
+    "in a JavaScript project below the root, TypeScript's checks require its package.json and run from it, but the advisories, from the root" =
+      listed typescriptFrontend == typescriptListed "frontend/package.json"
+      &&
+        typescriptFrontend.assay.checks.oxlint.exec
+        == "cd frontend && oxlint --deny-warnings --no-error-on-unmatched-pattern"
+      &&
+        typescriptFrontend.assay.checks.vitest.exec == ''cd frontend && assay-vitest "$ASSAY_DIR/vitest"''
+      &&
+        typescriptFrontend.assay.checks.osv-scanner-typescript.exec
+        == "assay builtin osv-scanner frontend/pnpm-lock.yaml";
+    "a repo that enables languages.typescript alone gets none of TypeScript's checks" =
+      (withLanguages { languages.typescript.enable = true; }).assay.checks == { };
+    "turning dependency-cruiser on is no loosening" =
+      (builtins.tryEval
+        (withLanguages {
+          languages.javascript.enable = true;
+          assay.checks.dependency-cruiser.enable = true;
+        }).env.ASSAY_CONFIG
+      ).success;
+    "TypeScript's tools join the devenv: oxlint, osv-scanner, the helpers and diff-cover" =
+      lib.all (t: builtins.elem t (names typescriptRepo))
+        [
+          "assay-check-helpers"
+          "oxlint"
+          "osv-scanner"
+          "diff-cover"
+        ];
     "turning import-linter on is no loosening" =
       (builtins.tryEval
         (withLanguages {
@@ -845,7 +909,7 @@ in
           checks: {
             demo: {exec: "true", fast: true, enable: true, requires: null, coverage: null},
             tested: {exec: "run-tests", fast: false, enable: true, requires: null, coverage: "$ASSAY_DIR/t.xml"}},
-          coverage: {newCode: 80}, loosenings: [], languages: [], rulePacks: {}}' \
+          coverage: {newCode: 80}, loosenings: [], languages: [], rulePacks: {}, presetDirectories: {}}' \
           ${plain.env.ASSAY_CONFIG}
         # The enabled languages among assay's six, by ast-grep's names, sorted; Go is none of them.
         jq -e '.languages == ["bash", "javascript", "rust", "typescript"]' ${languagesOn.env.ASSAY_CONFIG}

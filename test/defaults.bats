@@ -329,3 +329,98 @@ SH
 	echo "$output"
 	[ "$output" = "$(printf '%s\n' 8/14 8/14 0.000 0.727)" ]
 }
+
+# fake_vitest: a vitest that prints its arguments, one per line, writes an LCOV report into the reportsDirectory it is
+# given, with one record for src/a.ts and one for an absolute path, and exits with VITEST_EXIT (0 unless set), first
+# on the PATH.
+fake_vitest() {
+	local bash_path
+	bash_path=$(command -v bash)
+	mkdir -p "$T/bin"
+	cat >"$T/bin/vitest" <<SH
+#!$bash_path
+printf '%s\n' "\$@"
+for a; do
+	case \$a in --coverage.reportsDirectory=*) out=\${a#*=} ;; esac
+done
+mkdir -p "\$out"
+printf '%s\n' 'TN:' 'SF:src/a.ts' 'DA:1,1' 'end_of_record' 'TN:' 'SF:/abs/b.ts' 'DA:1,0' 'end_of_record' >"\$out/lcov.info"
+exit "\${VITEST_EXIT:-0}"
+SH
+	chmod +x "$T/bin/vitest"
+	PATH=$T/bin:$PATH
+}
+
+@test "assay-vitest runs Vitest once with V8 coverage over the sources into the directory given, passing with no test" {
+	local_repo
+	fake_vitest
+	run --separate-stderr "$bin/assay-vitest" .git/assay/vitest
+	echo "$output"
+	[ "$status" -eq 0 ]
+	local out
+	out=$(realpath -m .git/assay/vitest)
+	output_is "\$ vitest run --passWithNoTests --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory=$out --coverage.include=**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}" \
+		run --passWithNoTests --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov \
+		"--coverage.reportsDirectory=$out" '--coverage.include=**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
+	# At the root, the report's paths stay as Vitest writes them.
+	grep -qx 'SF:src/a.ts' "$out/lcov.info"
+	run --separate-stderr env VITEST_EXIT=1 "$bin/assay-vitest" .git/assay/vitest
+	[ "$status" -eq 1 ]
+}
+
+@test "assay-vitest, in a project below the root, makes the report's relative paths the root's" {
+	local_repo
+	fake_vitest
+	mkdir frontend
+	cd frontend
+	run --separate-stderr "$bin/assay-vitest" ../.git/assay/vitest
+	echo "$output"
+	[ "$status" -eq 0 ]
+	holds "$T/work/.git/assay/vitest/lcov.info" 'TN:' 'SF:frontend/src/a.ts' 'DA:1,1' 'end_of_record' 'TN:' 'SF:/abs/b.ts' \
+		'DA:1,0' 'end_of_record'
+}
+
+@test "assay-vitest without vitest on the PATH exits 127, saying where it comes from" {
+	local_repo
+	local path
+	path=$(path_without vitest)
+	run --separate-stderr env PATH="$path" "$bin/assay-vitest" .git/assay/vitest
+	[ "$status" -eq 127 ]
+	[[ $output == "vitest is not on the PATH: assay preset typescript adds it"* ]]
+}
+
+# fake_depcruise <stderr line>: a depcruise that prints its arguments, one per line, then the line given on stderr, and
+# exits with DEPCRUISE_EXIT (0 unless set), first on the PATH.
+fake_depcruise() {
+	local bash_path
+	bash_path=$(command -v bash)
+	mkdir -p "$T/bin"
+	printf '#!%s\nprintf "%%s\\n" "$@"\necho %q >&2\nexit "${DEPCRUISE_EXIT:-0}"\n' "$bash_path" "$1" >"$T/bin/depcruise"
+	chmod +x "$T/bin/depcruise"
+	PATH=$T/bin:$PATH
+}
+
+@test "assay-depcruise validates the project with the repo's rules, and fails with dependency-cruiser" {
+	local_repo
+	fake_depcruise 'x 0 dependency violations'
+	run --separate-stderr "$bin/assay-depcruise"
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is '$ depcruise --validate -- .' --validate -- . 'x 0 dependency violations'
+	run --separate-stderr env DEPCRUISE_EXIT=1 "$bin/assay-depcruise"
+	[ "$status" -eq 1 ]
+}
+
+@test "assay-depcruise fails when dependency-cruiser read no TypeScript, and exits 127 without it" {
+	local_repo
+	fake_depcruise "    This means it's likely to have missed TypeScript sources and dependencies."
+	run --separate-stderr "$bin/assay-depcruise"
+	echo "$output"
+	[ "$status" -eq 1 ]
+	[[ ${lines[-1]} == 'assay-depcruise: dependency-cruiser read none of the TypeScript sources'*'options.parser to "swc"'* ]]
+	local path
+	path=$(path_without depcruise)
+	run --separate-stderr env PATH="$path" "$bin/assay-depcruise"
+	[ "$status" -eq 127 ]
+	[[ $output == "depcruise is not on the PATH: assay preset typescript adds dependency-cruiser"* ]]
+}

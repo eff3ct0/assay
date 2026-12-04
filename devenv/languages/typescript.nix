@@ -36,11 +36,13 @@ lib.optionalAttrs (config.languages.javascript.enable or false) (
       fast = true;
     };
     # Boundaries are the repo's to write, in dependency-cruiser's configuration: off until the repo turns it on, and
-    # then `assay preset typescript` adds dependency-cruiser, which is not in nixpkgs.
+    # then `assay preset typescript` adds dependency-cruiser, which is not in nixpkgs. assay-depcruise fails where
+    # dependency-cruiser reads none of the TypeScript sources.
     dependency-cruiser = {
-      exec = ''if command -v depcruise >/dev/null; then depcruise --validate -- .; else echo "depcruise is not on the PATH: assay preset typescript adds dependency-cruiser to the project's development dependencies while this check is on"; exit 127; fi'';
+      exec = "assay-depcruise";
       fast = true;
       enable = false;
+      packages = [ helpers ];
     };
     # Types and the type-aware rules in one program: --type-check reports the TypeScript compiler's diagnostics, so
     # tsc does not run. An unused oxlint-disable directive fails, as an unused @ts-expect-error does (TS2578).

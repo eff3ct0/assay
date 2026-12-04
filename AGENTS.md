@@ -8,7 +8,7 @@ scaffolds an ast-grep rule, and the machine-level `assay guard` and `assay git-h
 command rules with ast-grep, and `assay collect`, the nightly collector, in Python under `collector/`, which fills the
 SQLite database of `schema/collect.sql` that `dashboard.json`, a Grafana dashboard, charts), each language's preset,
 every version of it (`preset/<language>/<version>/` and its development dependencies, `<version>.dependencies`, which
-`preset/README.md` explains; today bash's, Python's and Scala's), the devenv module repos import (`devenv/`, the
+`preset/README.md` explains; today bash's, Python's, Scala's and TypeScript's), the devenv module repos import (`devenv/`, the
 built-in checks in `devenv/defaults.nix`), the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills
 agents load (`skills/`, `assay-rule` and `assay-property`), and a Nix flake (`nix/`) with the CLI's package, the
 `findings` check's tools, qlty and radarlint, each pinned on purpose, the home-manager module that holds a machine's
@@ -29,9 +29,12 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     `enterTest` it adds, the built-in checks and the checks it turns on for the languages they enable, with the tools
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
     shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner; scalafmt and sbt for Scala's checks,
-    which require `build.sbt`), Python's checks' reliance on the
+    which require `build.sbt`; oxlint, with the tsgolint nixpkgs builds it with, for TypeScript's, on with
+    `languages.javascript.enable`, which require `package.json` in `languages.javascript.directory` and run from it),
+    Python's checks' reliance on the
     project's venv (pytest, coverage.py, Hypothesis, deptry, import-linter) and the helpers they run (`assay-pytest`,
-    `assay-deptry`), the opt-in `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
+    `assay-deptry`), TypeScript's checks' reliance on the project's `node_modules` (TypeScript 7, Vitest with
+    `@vitest/coverage-v8`, fast-check, knip, dependency-cruiser) and the helper they run (`assay-vitest`), the opt-in `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
     `tla/<Name>.cfg` layout, the `lean` check (`assay.checks.lean`, on with `languages.lean4.enable` or
     `assay.checks.lean.enable`, which brings Lean and bubblewrap), its `lean/` layout (a Lake package with
     `lakefile.*`, `lake-manifest.json`, `.gitignore` ignoring `/.lake`, a `vectors` executable), the link comments
@@ -40,8 +43,9 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     the `statement changed:` lines of `assay check`'s header and the `statements_changed` key of `assay new-code`'s
     JSON, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder marker, the `.qlty/` that
     `assay findings` writes and excludes through `.git/info/exclude`, the presets `assay preset` writes into them and
-    merges later versions of, the development dependencies it adds with the project's package manager (uv), the
-    settings it sets in their manifest (Python's `[tool.uv]` `exclude-newer` cooldown, then `uv lock`), the record
+    merges later versions of (TypeScript's into `languages.javascript.directory`), the development dependencies it adds
+    with the project's package manager (uv, pnpm), the settings it sets in their manifest (Python's `[tool.uv]`
+    `exclude-newer` cooldown, then `uv lock`), the record
     `.assay-preset.json`, and the output and exit codes of `assay check` (`--list` marking fast and off checks),
     `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
     The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
@@ -74,7 +78,7 @@ GitHub issues: read it, and the specifications it links, before changing behavio
 - From this checkout without devenv: `ASSAY_CONFIG=<file> ./assay.sh check`, with git, jq and awk on the PATH;
   diff-cover for a check with `coverage`, and ast-grep and yq for the `ast-grep` check and `assay rule new`;
   python3 with jsonschema for `assay collect`, and flock for the hits log's lock.
-  Python's `assay preset` also uses yq for TOML and uv when dependencies change. The config has the shape
+  Python's `assay preset` also uses yq for TOML and uv when dependencies change; TypeScript's, pnpm. The config has the shape
   `devenv/module.nix` writes; `test/helpers.bash` builds one by hand.
 - One built-in check alone: `assay builtin <check>` (its `exec`), and the advisories on the change in lockfiles:
   `assay builtin osv-scanner [--base <rev>] <lockfile>...` (osv-scanner on the PATH); a change's new code as JSON:
@@ -102,11 +106,12 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   first run and the axiom audit's failures; its other tests that change `lean/` pass `lake check` through a stub).
   While working, `devenv shell -- assay check [--fast] [<check>...]`; `git commit` runs `assay check --fast`.
 - `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with stubs for `devenv`,
-  `uv` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log
+  `uv`, `pnpm` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log
   in `test/hits.bats`, and `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
   (with a synthetic later version of bash's preset), Python's preset, its development dependencies through the `uv`
   stub, the sections of other files that hold a tool's configuration and its settings in `pyproject.toml` (uv's
-  cooldown) in `test/preset-python.bats`, Scala's preset
+  cooldown) in `test/preset-python.bats`, TypeScript's preset, its directory and its development dependencies through
+  the `pnpm` stub in `test/preset-typescript.bats`, Scala's preset
   and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
   comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
   `test/guard.bats` (`checks-fast` through the `devenv` stub), the git hooks in `test/git-hook.bats`, and the check
@@ -123,7 +128,7 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   the module configures them in `test/builtin.bats`, from `test/defaults/*.json`, which `nix flake check` compares with
   the module's, coverage of new code in `test/coverage.bats` (real diff-cover), and the language checks' helpers
   (`devenv/bin`) in `test/defaults.bats` (real kcov, bats, shfmt, nixf, and pytest, coverage.py and Hypothesis; deptry,
-  which the flake's nixpkgs lacks, is a fake there). The tools it needs are `nix/test-tools.nix`, shared by the dev
+  which the flake's nixpkgs lacks, and vitest, which no nixpkgs has, are fakes there). The tools it needs are `nix/test-tools.nix`, shared by the dev
   shell and the sandbox; the dev shell brings them from the flake's nixpkgs, older than the devenv's (oxfmt 0.45 against
   0.75, ast-grep 0.42 against 0.51): the suite passes with both. radarlint, which the module brings only to repos with
   Python or Scala, TLC, which it brings only to repos that turn the `tla` check on, and Lean with bubblewrap, only to
@@ -143,7 +148,10 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the `lean` check off and
   turned on, the bash fixture passing `assay check` with `lean` and `bats`, and an older Lean, in
   `test/devenv/lean.bats`; and the Scala checks on a Scala 3 and sbt 2 fixture built by `assay preset scala`, each
-  failing on its defect and printing its timings, in `test/devenv/scala.bats`. The Python fixture uses real uv, PyPI
+  failing on its defect and printing its timings, in `test/devenv/scala.bats`; and TypeScript's fixture, built with
+  `pnpm init` and `assay preset typescript` on the nixpkgs assay's `devenv.lock` pins (the flake's oxlint predates
+  tsgolint 7), each check failing on its defect, at the root and in a `languages.javascript.directory`, with real pnpm,
+  npm's registry and OSV, in `test/devenv/typescript.bats`. The Python fixture uses real uv, PyPI
   and OSV for the clean scan, so the suite needs the network and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/*.bash test/devenv/*.bash test/stub/* devenv/bin/*`
 - `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network,

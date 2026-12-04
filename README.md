@@ -168,23 +168,34 @@ versions in. assay injects no configuration at run time.
 
 - With no language named, it takes every language the repo's devenv enables whose preset applies: bash's once the
   repo tracks a shell script, as `shfmt -f` finds them; Python's once `pyproject.toml` is at the root (tracked, or
-  untracked and not ignored); Scala's once `build.sbt` is, the same way. Nix has no preset. A language named is taken
-  as given; one assay has no preset for is exit 2.
+  untracked and not ignored); Scala's once `build.sbt` is, the same way; TypeScript's, which is JavaScript's
+  (`languages.javascript.enable`; `languages.typescript` alone takes none), once `package.json` is in
+  `languages.javascript.directory`, the same way. Nix has no preset. A language named is taken as given; one assay has
+  no preset for is exit 2.
+- TypeScript's preset writes into `languages.javascript.directory` and runs pnpm there; every other preset, at the
+  root. Its output names each file from the root (`wrote frontend/tsconfig.json`); the record stays at the root.
 - Settings come first: the keys a version sets in the project's manifest (Python: `exclude-newer = "7 days"` under
   `pyproject.toml`'s `[tool.uv]`). A key the manifest lacks, or holds at the recorded version's value, is set on a line
   of its own, then the package manager locks the project with it (`uv lock`), so that the dependencies resolve under it;
   its failing puts the manifest back and exits 2 with its output. A key the repo holds at another value is kept and
   shown, as is one assay cannot place (a table written with dotted keys) and, when the repo has a `uv.toml`, which uv
   reads in place of `[tool.uv]`, one that file lacks: exit 1, once.
-- Development dependencies come next, with the project's own package manager, so that they land in its manifest and
-  lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`). A dependency the project lacks is added; one whose
-  spec the preset changed since the recorded version is upgraded (added again with the new spec); one the preset
-  dropped since then is removed, when the project still has it. A dependency only one check needs (Python's
-  `import-linter`) is added while that check is on, and never removed. For Python, a check's required dev dependency
-  must have an unconditional entry. When a preset tightens a direct requirement, Assay gives uv the intersection
-  with the project's existing constraints and keeps its extras. Ambiguous upgrades (such as marker variants) need
-  manual resolution. Planning errors leave the manifest and record unchanged; a package manager failure exits 2
-  with its output.
+- A language's files come next, then its development dependencies, with the project's own package manager, so that
+  they land in its manifest and lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`; TypeScript:
+  `pnpm add -D`, into `devDependencies`), and so that the package manager adds them under the preset's own
+  configuration of it (`pnpm-workspace.yaml`'s [release-age cooldown](#typescript-and-pnpms-release-age-cooldown)). A
+  dependency the project lacks is added; one whose spec the preset changed since the recorded version is upgraded
+  (added again with the new spec); one the preset dropped since then is removed, when the project still has it. A
+  dependency only one check needs (Python's `import-linter`, TypeScript's `dependency-cruiser`) is added while that
+  check is on, and never removed. For Python, a check's required dev dependency must have an unconditional entry.
+  When a preset tightens a direct requirement, Assay gives uv the intersection with the project's existing
+  constraints and keeps its extras. Ambiguous upgrades (such as marker variants) need manual resolution. For pnpm, a
+  package in any of `package.json`'s dependency lists counts as present; a preset spec that names a major version
+  (`typescript@7`) upgrades a `devDependencies` range outside that major and leaves one within it (`^7.0.2`, `~7.1`,
+  `7.x`) alone, and is refused (exit 2) for a package the project lists in `dependencies`, `optionalDependencies` or
+  `peerDependencies`, which `pnpm add -D` would move; `pnpm remove` removes only what `devDependencies` holds.
+  Planning errors leave the manifest and record unchanged; a package manager failure exits 2 with its output, and
+  removes the files this run wrote for that language where the repo had none (a file it merged into stays merged).
 - A file the repo lacks is written from the pinned preset.
 - A file the repo has at an older recorded version is merged three ways with `git merge-file`: the base is the
   recorded version's file, theirs the pinned one's, ours the repo's. A conflict is left as markers, with the base
@@ -193,8 +204,9 @@ versions in. assay injects no configuration at run time.
 - A file the repo has with no version recorded (an adoption) is kept, and shown against the preset: the lines with `+`
   are the preset's. The agent extends it by hand.
 - When the repo configures the tool in another file the tool reads first (`shellcheckrc` for shellcheck, `.ruff.toml`
-  for ruff), that file is the tool's: the preset writes none of its own beside it, which would silently replace it,
-  and merges into it and shows it instead.
+  for ruff, `.oxlintrc.jsonc` or `oxlint.config.ts` for oxlint, `.oxfmtrc.jsonc` or `oxfmt.config.ts` for oxfmt, any
+  `vitest.config.*` for Vitest, and `vite.config.*`, which Vitest reads without one), that file is the tool's: the
+  preset writes none of its own beside it, which would silently replace it, and merges into it and shows it instead.
 - When the repo configures the tool in a section of a file of another format (`[tool.ruff]`, `[tool.pyright]` or
   `[tool.coverage]` in `pyproject.toml`; `[coverage:*]` in `setup.cfg` or `tox.ini`), that section is the tool's too:
   the preset writes no file beside it, and since it can merge into neither, it shows the preset's file the first time
@@ -443,12 +455,13 @@ and not ignored), though `bats` runs only the tracked `.bats` files as tests; no
 other ignored files are never read. Python's tools walk the tree from the root, each kept out of `.devenv/` and the
 venvs (below). With nothing to check, a check passes.
 
-| Language                          | `--fast`                                                                   | full run only                                               |
-| --------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Nix, `languages.nix.enable`       | `nixfmt`, `statix`, `deadnix`, `nixf-tidy`                                 | `nix-flake-check` (`nix flake check`), requires `flake.nix` |
-| bash, `languages.shell.enable`    | `shellcheck`, `shfmt`                                                      | `bats`, with `coverage`                                     |
-| Python, `languages.python.enable` | `ruff-check`, `ruff-format`, `vulture`, `deptry`; `import-linter`, when on | `pyright`, `pytest` with `coverage`, `osv-scanner`          |
-| Scala, `languages.scala.enable`   | `scalafmt`                                                                 | `scala-compile`, `scalafix`, `scala-test` with `coverage`   |
+| Language                                  | `--fast`                                                                   | full run only                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Nix, `languages.nix.enable`               | `nixfmt`, `statix`, `deadnix`, `nixf-tidy`                                 | `nix-flake-check` (`nix flake check`), requires `flake.nix`             |
+| bash, `languages.shell.enable`            | `shellcheck`, `shfmt`                                                      | `bats`, with `coverage`                                                 |
+| Python, `languages.python.enable`         | `ruff-check`, `ruff-format`, `vulture`, `deptry`; `import-linter`, when on | `pyright`, `pytest` with `coverage`, `osv-scanner`                      |
+| Scala, `languages.scala.enable`           | `scalafmt`                                                                 | `scala-compile`, `scalafix`, `scala-test` with `coverage`               |
+| TypeScript, `languages.javascript.enable` | `oxlint`, `knip`; `dependency-cruiser`, when on                            | `oxlint-type-aware`, `vitest` with `coverage`, `osv-scanner-typescript` |
 
 - Nix's checks run over the `.nix` files; `nixf-tidy` runs with `--variable-lookup` on each file, and any diagnostic
   fails it, whatever its severity. Nix has no coverage tool, so a Nix repo has no coverage check.
@@ -501,9 +514,45 @@ venvs (below). With nothing to check, a check passes.
   [sbt plugins and linter settings](preset/README.md#scala). There is no on-change advisory check for sbt: osv-scanner
   does not read sbt's build. It does read a CycloneDX SBOM with Maven package URLs (osv-scanner 2.7.0), which
   sbt-sbom (`com.github.sbt`, published for sbt 2 as 0.7.0) writes, so such a check could be added later.
+- TypeScript's checks turn on with `languages.javascript.enable`, the module that puts `node_modules/.bin` first on the
+  PATH (`languages.typescript` only adds nixpkgs' `tsc`, which a local install shadows). Each requires `package.json`
+  in `languages.javascript.directory` (`frontend/package.json` for `directory = "frontend"`), runs from there, and
+  without it is skipped. oxlint and osv-scanner come from nixpkgs; what loads the project's code or is loaded by its
+  configuration runs from its `node_modules`, which pnpm fills from the lockfile (the `node` template turns on
+  `languages.javascript.pnpm.install.enable`) and TypeScript's preset adds to. Formatting is the built-in `oxfmt`
+  check. With nothing to check, each passes.
+  - `oxlint`: `oxlint --deny-warnings --no-error-on-unmatched-pattern`, the rules that need no types, with the preset's
+    `.oxlintrc.json`; warnings fail too.
+  - `knip`: `knip --no-progress`, with no configuration of its own: an unused file, export or dependency fails it.
+  - `dependency-cruiser`: `assay-depcruise`, `depcruise --validate -- .`, off until the repo turns it on with its
+    rules (`.dependency-cruiser.cjs`, say), which is a tightening. Then `assay preset typescript` adds
+    `dependency-cruiser` to the project's development dependencies; until it has, the check fails saying so.
+    dependency-cruiser 18 reads TypeScript through TypeScript's own API from 7.1 on, not 7.0's, and then reads no
+    TypeScript source at all; where it says so, the check fails rather than pass. Until the project's TypeScript is
+    one it reads, its configuration sets `options.parser: "swc"` and the project adds `@swc/core`, with
+    `"@swc/core": false` under `allowBuilds` in `pnpm-workspace.yaml` (its build script is not needed).
+  - `oxlint-type-aware`: `oxlint --type-aware --type-check --deny-warnings
+    --report-unused-disable-directives-severity=error --no-error-on-unmatched-pattern`. One TypeScript program gives
+    the type-aware rules and, through `--type-check`, the compiler's own diagnostics, so `tsc --noEmit` and ESLint
+    do not run. It runs the tsgolint that nixpkgs builds oxlint with (a project's own `oxlint-tsgolint` in
+    `node_modules/.bin`, when it has one), which embeds TypeScript 7's compiler; a nixpkgs whose oxlint predates
+    tsgolint 7 cannot run it. An unused `oxlint-disable` fails, and so does an unused `@ts-expect-error` (TS2578), so
+    suppressions expire. No fix is applied: oxlint fixes only with `--fix`. A tree with no source passes: oxlint checks
+    the files it lints, the preset's `vitest.config.ts` and `vitest.setup.ts` among them, and never reports
+    TypeScript's TS18003 ("No inputs were found"), which `tsc` would.
+  - `vitest`: `assay-vitest "$ASSAY_DIR/vitest"` runs `vitest run --passWithNoTests` with V8 coverage
+    (`@vitest/coverage-v8`) over every source, `--coverage.include='**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'`, so that a
+    file no test imports is in the report at 0%; Vitest leaves the tests, its configuration and its setup files out.
+    Its LCOV report, `$ASSAY_DIR/vitest/lcov.info`, names each file from the repo root. `--coverage.include` replaces
+    a `coverage.include` of the repo's configuration; its `coverage.exclude` still applies. With no source at all the
+    report is empty, and new code has no line to cover. The preset's `vitest.setup.ts` gives fast-check the fixed seed
+    (below).
+  - `osv-scanner-typescript`: `assay builtin osv-scanner pnpm-lock.yaml` (`<dir>/pnpm-lock.yaml`), from the root,
+    [on the change](#advisories-on-the-change); named apart from Python's `osv-scanner`, which a repo with both runs
+    too.
 - The commands call helpers the module puts on the PATH (`devenv/bin`): `assay-files [<glob>...]` (the files git sees
-  that exist, NUL-terminated), `assay-nixf-tidy <file>...`, `assay-bats <dir>`, `assay-deptry` and
-  `assay-pytest <dir>`.
+  that exist, NUL-terminated), `assay-nixf-tidy <file>...`, `assay-bats <dir>`, `assay-deptry`,
+  `assay-pytest <dir>`, `assay-vitest <dir>` and `assay-depcruise`.
 
 ### Advisories on the change
 
@@ -514,7 +563,7 @@ assay builtin osv-scanner [--base <rev>] <lockfile>...
 The advisory database changes without the code, so an advisory check over the whole tree would fail a change that
 passed yesterday, and block work that touches no dependency. So a language's `osv-scanner` check (Python's, on
 `uv.lock`) holds on the change: it fails only on an advisory on a dependency version the change adds or changes, with
-no severity threshold.
+no severity threshold. TypeScript's, `osv-scanner-typescript`, does the same on `pnpm-lock.yaml`.
 
 - One osv-scanner run scans each lockfile as the working tree has it and its copy at the base. An advisory, with its
   aliases, is new when the base's copy has none of its ids on the same package version (ecosystem, name, version):
@@ -554,6 +603,24 @@ exclude-newer = "7 days"
 - A repo that sets another cooldown keeps it: `assay preset` shows the preset's next to it once (exit 1), and the
   record keeps it from asking again.
 
+### TypeScript and pnpm's release-age cooldown
+
+TypeScript's preset writes `pnpm-workspace.yaml` with `minimumReleaseAge: 10080` and an empty `allowBuilds`: pnpm
+resolves no version published less than seven days ago, and runs no dependency's build script the repo has not
+allowed. The advisory check catches known vulnerabilities; the cooldown keeps out a release too new to have any, such
+as a malicious one or one squatting a name an agent invents. pnpm 11 and later read both from `pnpm-workspace.yaml`
+(`pnpm config get minimumReleaseAge`); their own defaults are one day and no build scripts.
+
+- `assay preset` writes the file before it runs `pnpm add -D`, so that the preset's own dependencies resolve under
+  the cooldown: a dependency whose newest version is younger resolves to an older one.
+- A version the cooldown holds back fails pnpm with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, naming the cutoff. A repo's
+  own packages and an urgent security fix go in `minimumReleaseAgeExclude`.
+- The cooldown holds pnpm itself back too. `pnpm init` (pnpm 12) pins the newest pnpm in `packageManager` and in
+  `devEngines.packageManager`, with `onFail: download`, so while that release is younger than seven days every pnpm
+  command fails, devenv's `pnpm install` on entering the shell included. Pin a pnpm at least seven days old, or drop
+  both keys (`jq 'del(.packageManager, .devEngines)' package.json`) and let the devenv's pnpm, which `devenv.lock`
+  pins, be the one.
+
 ## Properties, and the `tla` and `lean` checks
 
 A **property** is a statement that holds for every input or every behaviour: a property-based test tries it on
@@ -561,6 +628,9 @@ generated inputs, TLC checks it on every state of a bounded TLA+ model, and Lean
 [`assay-property` skill](skills/assay-property/SKILL.md) tells an agent which of them pays off, from an example test up
 to a Lean proof, and how to keep it next to the code. Property-based tests are ordinary tests, run by the repo's test
 check with the fixed seed `ASSAY_SEED` and counted in its coverage of new code; they have no check of their own.
+TypeScript's preset gives fast-check the seed in `vitest.setup.ts`, which its `vitest.config.ts` names in `setupFiles`:
+`fc.configureGlobal` takes `seed` from `ASSAY_SEED` and `numRuns` from `ASSAY_CASES` when they are set, for many more
+cases than a run of `assay check` tries: `ASSAY_CASES=10000 pnpm vitest run`.
 
 A TLA+ model lives in `tla/<Name>.tla` with its configuration `tla/<Name>.cfg`, at the root; a second configuration of a
 spec is an `MC<Name>` module that extends it. The `tla` check is an **opt-in check**: the module defines it, off, and a

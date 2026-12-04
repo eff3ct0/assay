@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# assay-depcruise: TypeScript's opt-in boundary check, run from the JavaScript project's directory. dependency-cruiser
+# validates the project against the repo's own rules (its .dependency-cruiser.* configuration). When dependency-cruiser
+# says it found no parser for the project's TypeScript (18.9 reads TypeScript 7.1 and later through TypeScript's own
+# API, and not 7.0), it would pass on files it never read: the check fails instead, saying how to give it one.
+set -euo pipefail
+
+if [ $# -ne 0 ]; then
+	echo "usage: assay-depcruise" >&2
+	exit 2
+fi
+if ! command -v depcruise >/dev/null; then
+	echo "depcruise is not on the PATH: assay preset typescript adds dependency-cruiser to the project's development" \
+		"dependencies while this check is on"
+	exit 127
+fi
+log=$(mktemp)
+trap 'rm -f -- "$log"' EXIT
+
+echo '$ depcruise --validate -- .'
+rc=0
+depcruise --validate -- . 2>&1 | tee "$log" || rc=$?
+if grep -q "likely to have missed TypeScript sources" "$log"; then
+	echo "assay-depcruise: dependency-cruiser read none of the TypeScript sources, so it checked no rule on them: set" \
+		'options.parser to "swc" in its configuration and add @swc/core (allowBuilds "@swc/core": false in' \
+		"pnpm-workspace.yaml), or move to a TypeScript it reads"
+	exit 1
+fi
+exit "$rc"
