@@ -181,6 +181,36 @@ typescript_version_2() {
 	jq -e '.devDependencies.typescript == "^7.0.0" and .peerDependencies.typescript == ">=5"' package.json
 }
 
+@test "a package also in dependencies or optionalDependencies is refused at another major, and never removed" {
+	typescript_repo
+	local list
+	for list in dependencies optionalDependencies; do
+		git clean -fdxq
+		git checkout --quiet package.json
+		jq --arg l "$list" '.devDependencies = {"typescript": "^5.9.3"} | .[$l] = {"typescript": "^5.9.3"}' \
+			package.json >package.json.next
+		mv package.json.next package.json
+		: >"$PNPM_STUB_CALLS"
+		run --separate-stderr "$assay" preset typescript
+		[ "$status" -eq 2 ]
+		[[ $stderr == *"the project depends on it outside devDependencies"* ]]
+		[ ! -s "$PNPM_STUB_CALLS" ]
+	done
+	# Within the major, nothing to do; and a later version that drops it removes nothing.
+	git clean -fdxq
+	git checkout --quiet package.json
+	jq '.devDependencies = {"knip": "^6.0.0"} | .dependencies = {"knip": "^6.0.0"}' package.json >package.json.next
+	mv package.json.next package.json
+	"$assay" preset >/dev/null
+	typescript_version_2 typescript@7 vitest @vitest/coverage-v8 fast-check @types/node
+	: >"$PNPM_STUB_CALLS"
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'wrote .assay-preset.json'
+	[ ! -s "$PNPM_STUB_CALLS" ]
+}
+
 @test "typescript in the project's own dependencies at another major is exit 2 before anything is written" {
 	typescript_repo
 	jq '.dependencies = {"typescript": "^5.9.3"}' package.json >package.json.next

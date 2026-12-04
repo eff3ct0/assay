@@ -82,7 +82,8 @@ vitest 5.1.2, knip 6.48.0 (6.51.1 held back by the cooldown), fast-check 4.11.0,
 7. The preset's `pnpm-workspace.yaml` keeps the issue's two keys; `pnpm init`'s pin of the newest pnpm is documented
    (README), and the fixture drops it, as the adopting repos have none.
 8. pnpm upgrades: a preset spec `<name>@<major>` leaves a `devDependencies` range within that major alone, upgrades
-   one outside it, and is refused for a package in the project's own dependencies.
+   one outside it, and is refused for a package in the project's own `dependencies` or `optionalDependencies` (or
+   only in `peerDependencies`); a `peerDependencies` range beside a `devDependencies` one is left alone.
 9. The fixture uses the nixpkgs of assay's `devenv.lock` (devenv-nixpkgs), not the flake's, whose oxlint 1.65 has
    tsgolint 0.23.
 
@@ -91,10 +92,9 @@ with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (Typ
 
 ## Remaining steps
 
-- [x] `devenv/languages/typescript.nix`, `devenv/bin/assay-vitest`, defaults wiring, config `presetDirectories`.
-- [x] `preset/typescript/1/` (six files) and `1.dependencies`; `assay.sh` pnpm manager, applies, reads, directory.
-- [x] Tests: `test/defaults/*.json`, `test/builtin.bats`, `test/preset-typescript.bats` (pnpm stub),
-      `test/defaults.bats` (assay-vitest), `test/devenv/typescript.bats` (the fixture), `nix/checks.nix`.
-- [x] Docs: README, preset/README.md, GLOSSARY.md, AGENTS.md, docs/adoption.md.
-- [ ] Green: `nix flake check`, `bats test/devenv/typescript.bats`, `devenv test`; then the critic, fixes, recheck;
-      PR with `Closes #8`.
+- [x] Implementation, tests, docs; `nix flake check` and `bats test/devenv/typescript.bats` green.
+- [x] Critic (Done failed: dev-plus-peer refused; `pnpm init`'s pin), fix `4161a67`, recheck (the last round): the
+      first fixed, the pin kept open with its reason, and the fix found to drop a package also in `dependencies`.
+- [x] That regression fixed after the last round (refused again, test added): not checked by a critic.
+- Open for p3rkins: decision 7 (the `pnpm init` pin) and whether the post-recheck fix stands. Keep this file until
+  then; remove it once a critic passes.

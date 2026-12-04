@@ -1913,14 +1913,14 @@ project_dependencies() {
 			| join("\t")' \
 			<<<"$json" >"$specs" || die "cannot read the development dependencies in $manifest"
 		;;
-	# pnpm: devDependencies are the direct ones; dependencies, optionalDependencies and peerDependencies hold the
-	# package too, for the project's own use. Each as "<name>@<range>".
+	# pnpm: devDependencies are the direct ones; peerDependencies, then dependencies and optionalDependencies, hold
+	# the package too, for the project's own use. Each as "<name>@<range>".
 	pnpm)
 		jq -r '
 			def specs($origin): to_entries[] | [$origin, "\(.key)@\(.value)"];
 			if type != "object" then error("not a JSON object") else . end
-			| ((.devDependencies // {} | specs("direct")),
-			   (.dependencies // {}, .optionalDependencies // {}, .peerDependencies // {} | specs("other")))
+			| ((.devDependencies // {} | specs("direct")), (.peerDependencies // {} | specs("peer")),
+			   (.dependencies // {}, .optionalDependencies // {} | specs("other")))
 			| join("\t")' \
 			"$manifest" >"$specs" 2>/dev/null || die "cannot read the dependencies in $here$manifest"
 		;;
@@ -1994,9 +1994,11 @@ plan_dependencies() {
 	project_dependencies "$present"
 	while IFS=$'\t' read -r origin name existing; do
 		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
-		# pnpm: the devDependencies range, which pnpm add -D changes, stands for the package beside a peer or other
-		# range of it.
-		if [ "$manager" = pnpm ] && [ "${sources[$name]:-}" = direct ]; then continue; fi
+		# pnpm: the devDependencies range, which pnpm add -D changes and leaves a peer range beside, stands for the
+		# package; a dependencies or optionalDependencies range, which pnpm add -D would remove, comes last and stands
+		# for it then, and keeps pnpm remove off it.
+		if [ "$manager" = pnpm ] && [ "${sources[$name]:-}" = direct ] && [ "$origin" = peer ]; then continue; fi
+		if [ "$origin" = other ]; then unset 'removable[$name]'; fi
 		have[$name]=$existing sources[$name]=$origin
 		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes;
 		# pnpm remove would remove a package from the project's own dependencies too.
