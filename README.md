@@ -799,7 +799,7 @@ By `on`:
     `assay: <rule>: assay check --fast in <worktree> ran over its <n>s timeout; the turn ends unchecked` on stderr.
     A run that cannot start (devenv fails, or its devenv sets no `ASSAY_CONFIG`) passes too, with
     `assay: <rule>: assay check --fast could not run in <worktree> (exit <n>): <its last line>`. The checks run once
-    per event, however many `checks-fast` rules there are; the commit hook already runs them at commit time, and this
+    per event, however many `checks-fast` rules there are, under the first one's timeout; the commit hook already runs them at commit time, and this
     covers the turns that end with edits nobody committed.
 
 Examples are strings or attribute sets. A string stands for a `command`'s command, a `path`'s path, a

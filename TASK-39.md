@@ -35,7 +35,7 @@ Removed once the last critic passes.
 
 ## Remaining steps
 
-1. assay.sh (rules_jq, guard_stop), nix/home-manager.nix, nix/rules-check.sh, README, AGENTS.md.
-2. Tests: test/guard.bats, test/rules-check.bats, test/rules/example.{nix,json}, nix/checks.nix expectations.
-3. `devenv test` / `nix flake check` through agent-slot; commit, push, PR with `Closes #39`.
-4. Critic, fixes, recheck critic; remove this file.
+Done: the change, its tests, `nix flake check` and `devenv test`, PR #60. The first critic failed Done on two points,
+fixed in the following commit: the rerun command kept the over-budget note of the run's last line, and a run killed
+after its timeout added bash's "Killed" line to stderr. Left: the recheck critic on those two failures and the diff of
+the fix, then remove this file.

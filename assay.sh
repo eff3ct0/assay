@@ -4115,10 +4115,13 @@ run_fast() {
 	secs=${r_timeout[$i]:-$fast_timeout}
 	tmp_file out
 	cd "$top" || die "cannot enter $top"
-	(
-		unset ASSAY_CONFIG
-		PATH=$caller_path exec "$timeout_bin" -k 2 "$secs" "$BASH" "$assay_self" check --fast
-	) </dev/null >"$out" 2>&1 || rc=$?
+	# The group's own stderr is bash's: its "Killed" when timeout has to kill the run.
+	{
+		(
+			unset ASSAY_CONFIG
+			PATH=$caller_path exec "$timeout_bin" -k 2 "$secs" "$BASH" "$assay_self" check --fast
+		) </dev/null >"$out" 2>&1
+	} 2>/dev/null || rc=$?
 	last=$(awk 'NF { l = $0 } END { print l }' "$out") || last=
 	case $rc in
 	0) ;;
@@ -4129,7 +4132,11 @@ run_fast() {
 			if [[ $line == "--- FAIL "* ]]; then break; fi
 			if [[ $line =~ ^FAIL\ ([^ ]+)\ [0-9]+\.[0-9]+s ]]; then names+=("${BASH_REMATCH[1]}"); fi
 		done <"$out"
-		if [[ $last =~ \;\ rerun:\ (.+)$ ]]; then rerun=${BASH_REMATCH[1]}; fi
+		# The last line may end with the note of a fast set over its budget, which is no part of the command.
+		if [[ $last =~ \;\ rerun:\ (.+)$ ]]; then
+			rerun=${BASH_REMATCH[1]}
+			if [[ $rerun =~ ^(.+)\ \(over\ the\ fast\ set\'s\ [0-9]+s\ budget\)$ ]]; then rerun=${BASH_REMATCH[1]}; fi
+		fi
 		if [ ${#names[@]} -gt 0 ]; then
 			printf -v line '%s, ' "${names[@]}"
 			fast_failed=("$top: assay check --fast failed: ${line%, }" "rerun: ${rerun:-assay check ${names[*]}}")

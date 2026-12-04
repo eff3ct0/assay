@@ -357,6 +357,29 @@ devenv_calls() {
 	[ "$status" -eq 0 ]
 	[ -z "$output" ]
 	[ "$stderr" = "assay: fast-checks: assay check --fast in $T/worktree ran over its 1s timeout; the turn ends unchecked" ]
+	# A check that ignores TERM is killed, and the line is still the only one.
+	export ASSAY_CONFIG=$DEVENV_STUB_CONFIG
+	check lint 'trap "" TERM; sleep 20' --fast
+	outside_devenv
+	SECONDS=0
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr, $SECONDS s"
+	[ "$SECONDS" -lt 10 ]
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+	[ "$stderr" = "assay: fast-checks: assay check --fast in $T/worktree ran over its 1s timeout; the turn ends unchecked" ]
+}
+
+@test "checks-fast: a fast set over its 5-second budget still gives the bare rerun command" {
+	fast_repo
+	export ASSAY_CONFIG=$DEVENV_STUB_CONFIG
+	check slowish 'sleep 5.2' --fast
+	outside_devenv
+	echo broken >broken.txt
+	guard_stop "$T/worktree"
+	echo "status $status, stdout: $output, stderr: $stderr"
+	reason=$(jq -r 'select(.decision == "block") | .reason' <<<"$output")
+	[[ $reason == *$'\n'"  rerun: assay check lint"$'\n\n'"Why: "* ]]
 }
 
 @test "checks-fast: a repo that has not adopted assay, or a cwd outside any repo, runs nothing and passes" {
