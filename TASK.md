@@ -72,5 +72,9 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
     the marker's line and column; F9 `fit.each` and kin; F11 a template as a description; a `fit` the file declares
     itself is no marker. Documented as limits in README: F4 removed lines read one at a time by the lexer, F6 a split
     chain new only when its first line is, F10 optional chaining and aliases.
-12. One recheck; what it still finds goes into README and the PR as documented limits, in a commit message, and to
-    p3rkins as an open decision.
+12. Round 3 recheck (the last round): fail. F1-F3, F5, F7-F9, F11, the PR body and the differential fixed; F4, F6, F10
+    documented accurately. New: a declaration of `fit`, `xit` or kin anywhere in a file, in any scope, excuses every
+    call of that name in it, a real focus included (the `call` rule's `not inside program has declarator` ignores
+    scope), and that look-up makes a file with thousands of such calls slow (30 s for 6,000). Left open as a
+    documented limit in README and the PR, per the orchestrator's last-round instruction; open decision for p3rkins.
+    This file stays: no critic has passed.

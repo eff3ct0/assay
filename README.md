@@ -333,7 +333,9 @@ one), each in a form that passes:
   block comments, triple-quoted strings and templates over several lines (not heredocs), and code written to look
   like an open comment or string to it hides what follows, in plain sight of a reviewer. A reason given as an argument
   is any argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call
-  over several lines are read whole; the call is new when the line of its marker is.
+  over several lines are read whole; the call is new when the line of its marker is. `pytest.importorskip` is no
+  marker: the module it names is its reason. A skip has no rule to name. A focus marker never passes on new code, with
+  a comment or without.
 - Limits of the test markers, beside a test deleted outright or rewritten to assert less (below):
   - ast-grep takes only UTF-8 files with UTF-8 names free of tabs, newlines and backslashes (as `C.UTF-8` tells);
     other JavaScript and TypeScript files keep the lexer.
@@ -342,9 +344,11 @@ one), each in a form that passes:
     marker of the same name in the same file, and a chain split over lines (`it` / `.only(`) is new only when the line
     it starts on is.
   - Optional chaining (`it?.only`) and aliases (`import { it as t }`, then `t.only`) are not read as markers, nor
-    `from unittest import skip` then `@skip(…)`; a `fit` or `xit` the file declares itself is no marker.
-    `pytest.importorskip` is no marker: the module it names is its reason. A skip has no rule to name. A focus marker
-    never passes on new code, with a comment or without.
+    `from unittest import skip` then `@skip(…)`.
+  - A file that declares a function or variable named `fit`, `fdescribe`, `xit` or kin anywhere, in any scope (a
+    local helper `const fit = …`, or an unused `let fit;`), has no marker of that name: every call of it in the file
+    passes, a real focus included. Scopes are not followed, and the look-up runs once per call: a file with thousands
+    of such calls takes tens of seconds.
 - A test deleted outright, or rewritten to assert less, leaves no marker: that stays with the critic, and with a
   mutation testing check where a repo has one.
 - `ast-grep-ignore` is not this check's: the `ast-grep` check bans it outright.
