@@ -49,4 +49,13 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
    { } ; =>`, a keyword (`default` included) or an `if`/`while`/`for` condition. Test "JavaScript templates nest, a
    regex literal is told from a division, and no marker after them is hidden" (fails at 8fb95a9). README says the
    check reads code with a lexer, not a parser.
-9. One recheck of F-A1 to F-A5 and the fix's diff; remove this file if it passes; update the PR body.
+9. Recheck (the last round of round 2): F-A1 to F-A5 fixed (a probe `it.only` appended to 7,591 public JS/TS files is
+   hidden in none), but fail: left open for p3rkins, recorded in the commit after a3e6c5b and on PR #59:
+   - a regex literal after `+` (or `- * % < > ~ ^`), dropped from `regex_start`, opens a template again when it holds
+     a backtick (``"\\" + /`/.source;``) and hides every later marker in the file (a regression against 8fb95a9);
+   - `default` as a property before a division (`mod.default / 2; it.only(…)`) hides a marker on the same line;
+   - a `/` after `}` of a JSX attribute (`<Icon size={16}/>`) starts a regex: a JSX comment `{/*` after it loses its
+     comment (false positive), and a marker on the same line is hidden (`render(<Foo a={b}/>); it.only("x/y", …)`).
+     Recommended next round: `+` and `-` start a regex unless doubled (`++`, `--`), and `* % ~ ^` always; `default`
+     only when no `.` precedes it; a `/` right before `>` is no regex start (a self-closing JSX tag).
+     This file stays until a critic passes.
