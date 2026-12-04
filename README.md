@@ -618,11 +618,41 @@ as a malicious one or one squatting a name an agent invents. pnpm 11 and later r
   the cooldown: a dependency whose newest version is younger resolves to an older one.
 - A version the cooldown holds back fails pnpm with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, naming the cutoff. A repo's
   own packages and an urgent security fix go in `minimumReleaseAgeExclude`.
-- The cooldown holds pnpm itself back too. `pnpm init` (pnpm 12) pins the newest pnpm in `packageManager` and in
-  `devEngines.packageManager`, with `onFail: download`, so while that release is younger than seven days every pnpm
-  command fails, devenv's `pnpm install` on entering the shell included. Pin a pnpm at least seven days old, or drop
-  both keys (`jq 'del(.packageManager, .devEngines)' package.json`) and let the devenv's pnpm, which `devenv.lock`
-  pins, be the one.
+- The cooldown holds pnpm itself back too: see [a project fresh from `pnpm init`](#a-project-fresh-from-pnpm-init).
+
+#### A project fresh from `pnpm init`
+
+pnpm 12's `pnpm init` pins the newest pnpm in `package.json`, twice:
+
+```json
+"packageManager": "pnpm@12.26.0",
+"devEngines": { "packageManager": { "name": "pnpm", "version": "12.26.0", "onFail": "download" } }
+```
+
+With `onFail: download`, every pnpm command that runs at another version first downloads the pinned one, and resolves
+it like any other package: under the cooldown. While that release is younger than seven days, nothing resolves it, so
+every pnpm command fails before doing its own work: the preset's `pnpm add -D` (`assay preset` exits 2 and removes the
+files it wrote) and the devenv's `pnpm install` on entering the shell. pnpm's message names pnpm itself (abridged):
+
+```text
+Error: ERR_PNPM_NO_MATURE_MATCHING_VERSION
+  × adding a new package
+  ╰─▶ 17 versions do not meet the minimumReleaseAge constraint:
+        pnpm@12.26.0 was published at 2026-12-02T00:39:58.908Z, within the
+      minimumReleaseAge cutoff (2026-11-27T18:55:10.218Z)
+```
+
+The preset leaves the pin alone: it is the project's, and one a repo means must keep holding. Either way out works,
+then retry `assay preset`:
+
+- Drop both keys, and let the devenv's pnpm, which `devenv.lock` pins, be the one:
+  `jq 'del(.packageManager, .devEngines)' package.json > package.json.new && mv package.json.new package.json`. The
+  adopting repos have neither key, and the fixture of `test/devenv/typescript.bats` drops them.
+- Or pin, in both keys, a pnpm at least seven days old, such as the devenv's (`pnpm --version`).
+
+`pmOnFail: ignore` in `pnpm-workspace.yaml` would get past it too, but it ignores every pin, a meant one included; and
+`pnpm` in `minimumReleaseAgeExclude`, as pnpm's message suggests, takes each new pnpm the day it is published, which
+is what the cooldown keeps out.
 
 ## Properties, and the `tla` and `lean` checks
 

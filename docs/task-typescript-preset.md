@@ -33,6 +33,16 @@ Remove this file once the last critic passes.
 > ese directorio." Throwaway repos run with `ASSAY_HITS_LOG` unset and `GIT_CONFIG_GLOBAL=/dev/null`. Heavy jobs go
 > through `agent-slot run -l "assay#8: <what>" -- <cmd>`. Stay on this ticket.
 
+Later, from the coordinator, verbatim:
+
+> p3rkins respondió «vale a todo» a esta propuesta para #62: «Revisión corta de 05cb9e8 y explicar el pin de pnpm en
+> el README (lo recomiendo)». Así que: 1) añade al README la explicación del pin de pnpm que recomendaste (por qué
+> falla con el cooldown de 7 días un proyecto recién hecho con pnpm init, y cómo salir de ello), commit y push; 2)
+> lanza un crítico nuevo, con todo lo que pide el item Critic de ~/git/CLAUDE.md, que revise solo 05cb9e8 y el commit
+> del README; 3) si pasa, quita el documento de tarea de la rama; si algo falla, no hay más rondas: regístralo en un
+> commit y repórtalo como decisión abierta. No fusiones. Informe final en español, con el veredicto del crítico tal
+> cual.
+
 The spec is issue #8 (`gh issue view 8 --comments`, and its body with `gh issue view 8`).
 
 ## Facts checked against the tools (2026-12-04)
@@ -96,5 +106,10 @@ with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (Typ
 - [x] Critic (Done failed: dev-plus-peer refused; `pnpm init`'s pin), fix `4161a67`, recheck (the last round): the
       first fixed, the pin kept open with its reason, and the fix found to drop a package also in `dependencies`.
 - [x] That regression fixed after the last round (refused again, test added): not checked by a critic.
-- Open for p3rkins: decision 7 (the `pnpm init` pin) and whether the post-recheck fix stands. Keep this file until
-  then; remove it once a critic passes.
+- [x] p3rkins, through the coordinator, answered «vale a todo» to «Revisión corta de 05cb9e8 y explicar el pin de
+      pnpm en el README (lo recomiendo)»: README's "A project fresh from `pnpm init`" explains the pin (decision 7
+      stands).
+- [x] Rebased on main after #61 (assay#38, Python's uv cooldown) landed: `assay preset` now runs a language's
+      settings, then its files, then its dependencies. 05cb9e8 is `2bd9dcb` after the rebase.
+- [ ] One critic on the post-recheck fix (`2bd9dcb`) and the README commit only. It passes: remove this file. It
+      fails: no more rounds; record it in a commit and report it to p3rkins as an open decision.
