@@ -14,6 +14,15 @@ the files from then on, and merges later versions in ([README.md](../README.md#a
   `when <check> is on` for one only that check needs; a line starting with `#` is a comment. `assay preset` adds them
   with the project's package manager (`preset_manager` in `assay.sh`: uv for Python), never by editing a manifest
   itself.
+- `preset/<language>/<version>.manifest.toml`, beside it, holds the keys the version sets in the project's manifest
+  (`pyproject.toml` for Python), when it sets any: a TOML fragment, each value that is not a table one setting
+  (`[tool.uv]` `exclude-newer = "7 days"`). `assay preset` merges each one three ways, the recorded version's value as
+  the base: a key the manifest lacks, or holds at the base's value, is set, then the package manager locks the project
+  with it (`uv lock`), before any dependency is added; one the repo holds at another value is kept and shown; one a
+  later version drops stays. assay writes a key on its own line, in place of the key's line, under the table's header
+  line or in a new table at the manifest's end, and checks that the manifest then reads as before with that key set;
+  where it cannot (the table written with dotted keys, a value over several lines), or where uv reads `uv.toml` in place
+  of `[tool.uv]`, it shows the key for a person to set.
 - The highest version is the pinned one: what a repo gets from the version of assay its `devenv.lock` pins.
 - Every version stays, so that a repo at any of them merges the pinned one in three ways, with its recorded version
   as the base, without network.
@@ -47,8 +56,8 @@ tool's defaults.
 
 ## Raising a version
 
-1. Copy `preset/<language>/<N>/` to `<N + 1>/`, and `<N>.dependencies` to `<N + 1>.dependencies` when there is one,
-   and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
+1. Copy `preset/<language>/<N>/` to `<N + 1>/`, and `<N>.dependencies` and `<N>.manifest.toml` to
+   `<N + 1>.dependencies` and `<N + 1>.manifest.toml` when there are, and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
 2. A file the new version drops stays in the repos that have it, which own it.
 3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats` and `test/devenv/scala.bats` are built from
    the pinned version by `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
@@ -85,6 +94,19 @@ Version 1:
   The test check passes `--hypothesis-profile=ci`, Hypothesis's own.
 - Development dependencies (`1.dependencies`), through `uv add --dev` into `[dependency-groups] dev`: `pytest`,
   `coverage`, `hypothesis`, `deptry`; and `import-linter` while the `import-linter` check is on.
+
+Version 2 is version 1 with a release-age cooldown for uv:
+
+- `pyproject.toml`'s `[tool.uv]` gains `exclude-newer = "7 days"` (`2.manifest.toml`): uv resolves no version published
+  less than seven days ago, which keeps a fresh malicious release, or a package registered under a name agents tend to
+  invent, out of the lockfile the day it appears. uv 0.9.17 or later reads a duration there. `uv.lock` records it as a
+  span, `exclude-newer-span = "P7D"` under `[options]`, with no date, so `uv lock --check` passes from one day to the
+  next. The [README](../README.md#python-and-uvs-release-age-cooldown) shows the per-package override.
+- A requirement whose lower bound is a release younger than seven days (what `uv add` writes the day a package is
+  released) cannot lock under the cooldown: `assay preset` then puts `pyproject.toml` back and exits 2 with uv's
+  message, which names the cutoff. Lower the bound, let the package through with `exclude-newer-package`, or retry once
+  the release is seven days old.
+- Files and dependencies are version 1's.
 
 ## Scala
 

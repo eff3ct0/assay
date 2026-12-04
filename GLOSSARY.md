@@ -41,8 +41,8 @@ The commit a change is measured against; the change is everything between it and
 The lines a change adds or modifies, compared with its base.
 
 **Preset**:
-The configuration files and development dependencies a language's default checks need in a repo, held by assay and
-written into the repo, where they become the repo's own.
+The configuration files, development dependencies and package manager settings a language's default checks need in a
+repo, held by assay and written into the repo, where they become the repo's own.
 _Avoid_: baseline (in linters, the accepted existing findings)
 
 **Preset version**:
@@ -154,6 +154,11 @@ them.
 
 **Advisory**:
 A published record that a range of a package's versions is vulnerable, naming the versions that fix it.
+
+**Release-age cooldown**:
+The age a package version must reach before the package manager resolves it: seven days in Python's preset (uv's
+`exclude-newer`), so that a release made yesterday, malicious or squatting a name agents invent, is not locked.
+_Avoid_: quarantine (a store of held-back files)
 
 **Untouched dependency**:
 A locked dependency version that a change neither adds nor changes.

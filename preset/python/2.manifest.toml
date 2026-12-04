@@ -1,0 +1,7 @@
+# Python's settings in pyproject.toml, version 2. `assay preset` sets each key the project's pyproject.toml lacks, and
+# merges a later version's change to one in.
+
+# The release-age cooldown: uv resolves no version published less than seven days ago, which keeps a fresh malicious
+# release, or a package registered under a name agents invent, out of the lockfile on the day it appears.
+[tool.uv]
+exclude-newer = "7 days"

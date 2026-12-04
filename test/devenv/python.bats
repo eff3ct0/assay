@@ -51,16 +51,24 @@ python_project() {
 	echo "$output$stderr"
 	[ "$status" -eq 0 ]
 	output_is 'wrote .coveragerc' 'wrote conftest.py' 'wrote pyrightconfig.json' 'wrote ruff.toml' \
-		'added dependency pytest' 'added dependency coverage' 'added dependency hypothesis' 'added dependency deptry' \
-		'wrote .assay-preset.json'
+		'set pyproject.toml [tool.uv] exclude-newer = "7 days"' 'added dependency pytest' 'added dependency coverage' \
+		'added dependency hypothesis' 'added dependency deptry' 'wrote .assay-preset.json'
 	local f
-	for f in .coveragerc conftest.py pyrightconfig.json ruff.toml; do diff "$ASSAY/preset/python/1/$f" "$f"; done
-	holds .assay-preset.json '{' '  "python": 1' '}'
+	for f in .coveragerc conftest.py pyrightconfig.json ruff.toml; do diff "$ASSAY/preset/python/2/$f" "$f"; done
+	holds .assay-preset.json '{' '  "python": 2' '}'
+	# uv records the cooldown as a span, with no date, so the lockfile holds from one day to the next.
+	grep -qx 'exclude-newer-span = "P7D"' uv.lock
+	devenv shell -- uv lock --check --offline
 	local dependency
 	for dependency in pytest coverage hypothesis deptry; do
 		grep -q "^    \"$dependency>=" pyproject.toml
 		grep -q "^name = \"$dependency\"$" uv.lock
 	done
+}
+
+# locked_version <name>: the version uv.lock holds of the package.
+locked_version() {
+	awk -v n="name = \"$1\"" '$0 == n { getline; gsub(/^version = "|"$/, ""); print; exit }' uv.lock
 }
 
 # commit_all <message>: commit every change without the pre-commit hook, which runs the fast checks: a fixture's
@@ -124,8 +132,9 @@ hello_test() {
 	devenv shell -- uv add --dev 'coverage[toml]<9'
 	local presets=$T/presets
 	cp -r "$ASSAY/preset" "$presets"
-	cp -r "$presets/python/1" "$presets/python/2"
-	sed 's/^coverage$/coverage>=7/' "$presets/python/1.dependencies" >"$presets/python/2.dependencies"
+	cp -r "$presets/python/2" "$presets/python/3"
+	cp "$presets/python/2.manifest.toml" "$presets/python/3.manifest.toml"
+	sed 's/^coverage$/coverage>=7/' "$presets/python/2.dependencies" >"$presets/python/3.dependencies"
 	run --separate-stderr devenv shell -- env assay_presets="$presets" "$ASSAY/assay.sh" preset python
 	echo "$output$stderr"
 	[ "$status" -eq 0 ]
@@ -137,18 +146,19 @@ requirement, = (r for r in dev if r.startswith("coverage"))
 assert requirement.startswith("coverage[toml]"), requirement
 assert set(requirement.removeprefix("coverage[toml]").split(",")) == {"<9", ">=7"}, requirement
 '
-	holds .assay-preset.json '{' '  "python": 2' '}'
+	holds .assay-preset.json '{' '  "python": 3' '}'
 	cp pyproject.toml "$T/before.toml"
 	cp uv.lock "$T/before.lock"
-	cp -r "$presets/python/2" "$presets/python/3"
-	sed 's/^coverage>=7$/coverage>=9/' "$presets/python/2.dependencies" >"$presets/python/3.dependencies"
+	cp -r "$presets/python/3" "$presets/python/4"
+	cp "$presets/python/3.manifest.toml" "$presets/python/4.manifest.toml"
+	sed 's/^coverage>=7$/coverage>=9/' "$presets/python/3.dependencies" >"$presets/python/4.dependencies"
 	run --separate-stderr devenv shell -- env assay_presets="$presets" "$ASSAY/assay.sh" preset python
 	echo "$output$stderr"
 	[ "$status" -eq 2 ]
 	[[ $stderr == *'check the dependency constraints in pyproject.toml'* ]]
 	cmp "$T/before.toml" pyproject.toml
 	cmp "$T/before.lock" uv.lock
-	holds .assay-preset.json '{' '  "python": 2' '}'
+	holds .assay-preset.json '{' '  "python": 3' '}'
 }
 
 @test "Python: real uv excludes a marker-only pytest and assay does not record adoption" {
@@ -278,4 +288,54 @@ assert set(requirement.removeprefix("coverage[toml]").split(",")) == {"<9", ">=7
 	check_fails import-linter "1 broken"
 	printf '%s\n' 'def run() -> None:' '    pass' >src/demo/core.py
 	check_passes import-linter
+}
+
+@test "Python: under the preset's cooldown real uv locks no release younger than seven days; exclude-newer-package lets one in" {
+	python_project
+	# A local index, PEP 700's data-upload-time over file://, so the releases' ages are the test's: version 1.0 thirty
+	# days old, 2.0 one day old. Its first-index priority keeps PyPI out of the package.
+	local index=$T/index name=assay-cooldown-fixture old new version
+	old=$(date -u -d '-30 days' +%Y-%m-%dT%H:%M:%SZ)
+	new=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)
+	mkdir -p "$index/$name"
+	devenv shell -- python - "$index/$name" <<'PY'
+import sys
+import zipfile
+
+for version in ("1.0", "2.0"):
+    info = f"assay_cooldown_fixture-{version}.dist-info"
+    files = {
+        "assay_cooldown_fixture/__init__.py": f"VERSION = {version!r}\n",
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: assay-cooldown-fixture\nVersion: {version}\n",
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    files[f"{info}/RECORD"] = "".join(f"{path},,\n" for path in [*files, f"{info}/RECORD"])
+    with zipfile.ZipFile(f"{sys.argv[1]}/assay_cooldown_fixture-{version}-py3-none-any.whl", "w") as wheel:
+        for path, text in files.items():
+            wheel.writestr(path, text)
+PY
+	{
+		echo '<!DOCTYPE html><html><body>'
+		printf '<a href="assay_cooldown_fixture-%s-py3-none-any.whl" data-upload-time="%s">%s</a>\n' \
+			1.0 "$old" 1.0 2.0 "$new" 2.0
+		echo '</body></html>'
+	} >"$index/$name/index.html"
+	printf '%s\n' '' '[[tool.uv.index]]' 'name = "local"' "url = \"file://$index\"" >>pyproject.toml
+	run --separate-stderr devenv shell -- uv add "$name"
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	version=$(locked_version "$name")
+	[ "$version" = 1.0 ]
+	# Pinned to the younger release, uv refuses it and names the cutoff.
+	run --separate-stderr devenv shell -- uv add "$name==2.0"
+	echo "$output$stderr"
+	[ "$status" -ne 0 ]
+	[[ $stderr == *'filtered by `exclude-newer`'*'exclude-newer-package'* ]]
+	# The per-package override README shows lets it in.
+	sed -i '/^exclude-newer = "7 days"$/a exclude-newer-package = { assay-cooldown-fixture = false }' pyproject.toml
+	run --separate-stderr devenv shell -- uv lock --upgrade-package "$name"
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	version=$(locked_version "$name")
+	[ "$version" = 2.0 ]
 }

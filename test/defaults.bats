@@ -171,7 +171,7 @@ BATS
 # a test imports, one no test imports, and a file in .venv/ that is never measured.
 python_project() {
 	mkdir -p src/demo tests .venv/lib
-	cp "$BATS_TEST_DIRNAME/../preset/python/1/.coveragerc" "$BATS_TEST_DIRNAME/../preset/python/1/conftest.py" .
+	cp "$BATS_TEST_DIRNAME/../preset/python/2/.coveragerc" "$BATS_TEST_DIRNAME/../preset/python/2/conftest.py" .
 	printf '%s\n' '[project]' 'name = "demo"' 'version = "0.1.0"' >pyproject.toml
 	printf '%s\n' 'def double(x: int) -> int:' '    return 2 * x' >src/demo/__init__.py
 	printf '%s\n' 'def lonely(x: int) -> int:' '    return x' >src/demo/lonely.py
