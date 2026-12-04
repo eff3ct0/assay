@@ -905,6 +905,25 @@ BEGIN {
   split("a b t n v f r", names, " ")
   for (i = 1; i <= 7; i++) escaped[names[i]] = sprintf("%c", i + 6)
   escaped["\""] = "\""; escaped["\\"] = "\\"
+  # The JavaScript and TypeScript files ast-grep parsed, and what it found in them:
+  # "<path>\t<line>\t<column>\t<kind>\t<label>", kind chain, call, described or comment.
+  while ((getline l < parsed_list) > 0) parsed_set[l] = 1
+  close(parsed_list)
+  while ((getline l < parsed_marks) > 0) {
+    split(l, pf, "\t"); k = "./" pf[1]
+    if (pf[4] == "comment") { pm_comment[k, pf[2]] = 1; continue }
+    if (pf[4] == "described") { pm_described[k, pf[2], pf[3]] = 1; continue }
+    j = ++pm_n[k, pf[2]]; pm_kind[k, pf[2], j] = pf[4]; pm_label[k, pf[2], j] = pf[5]; pm_col[k, pf[2], j] = pf[3]
+  }
+  close(parsed_marks)
+  # What a line with a test marker holds, which spares the others a code view.
+  test_hint["py"] = "skip|xfail|expectedfailure"
+  test_hint["js"] = "only|skip|todo|fixme|fit|fdescribe|x(it|describe|test|context|specify)"
+  test_hint["rs"] = "ignore"
+  test_hint["scala"] = "only|ignore"
+  test_hint["bats"] = "skip"
+  opener = "\\/\\*|\"\"\"|\047\047\047|`"
+  py_call = "(mark\\.(skipif|skip|xfail)|pytest\\.(skip|xfail)|unittest\\.(skipif|skipunless|skip)|\\.skiptest)[ \t]*\\("
   bad = 0
 }
 
@@ -918,12 +937,16 @@ function ext_lang(p,   b, e) {
   if (e ~ /^(py|pyi)$/) return "py"
   if (e == "rs") return "rs"
   if (e ~ /^(scala|sc|sbt)$/) return "scala"
-  if (e ~ /^(sh|bash|bats)$/) return "sh"
+  if (e ~ /^(sh|bash)$/) return "sh"
+  if (e == "bats") return "bats"
   return ""
 }
+# The language of a shell script by its shebang: "bats" for a bats file, shell with test markers of its own.
 function shebang_lang(first) {
-  return (first ~ /^#![ \t]*[^ \t]*\/(env[ \t]+(-[^ \t]+[ \t]+)*)?((ba|da|k)?sh|bats)([ \t]|$)/) ? "sh" : ""
+  if (first !~ /^#![ \t]*[^ \t]*\/(env[ \t]+(-[^ \t]+[ \t]+)*)?((ba|da|k)?sh|bats)([ \t]|$)/) return ""
+  return (first ~ /\/(env[ \t]+(-[^ \t]+[ \t]+)*)?bats([ \t]|$)/) ? "bats" : "sh"
 }
+function hash_lang(lang) { return lang == "py" || lang == "sh" || lang == "bats" }
 # A path as diff_awk gives it, which git quotes C-style when it holds a control character, `"` or `\`.
 function unquote(p,   out, i, c) {
   if (p !~ /^".*"$/) return p
@@ -957,7 +980,7 @@ function removed_lang(p,   l, first) {
 function has_text(s) { return s ~ /[^[:space:][:punct:]]/ }
 # A comment line with text, in the language.
 function comment_line(lang, s) {
-  if (lang == "py" || lang == "sh") {
+  if (hash_lang(lang)) {
     if (s !~ /^[ \t]*#/ || s ~ /^[ \t]*#!/) return 0
     match(s, /#/)
   } else if (!match(s, /^[ \t]*(\/\/|\/\*|\*)/)) return 0
@@ -965,7 +988,7 @@ function comment_line(lang, s) {
 }
 # A comment with text in what is left of a line once its markers are cut out.
 function trailing_comment(lang, w) {
-  if (lang == "py" || lang == "sh") { if (!match(w, /#/)) return 0 }
+  if (hash_lang(lang)) { if (!match(w, /#/)) return 0 }
   else if (!match(w, /\/\/|\/\*/)) return 0
   return has_text(substr(w, RSTART + RLENGTH))
 }
@@ -982,7 +1005,7 @@ function body(w, from,   s) {
 function add(M, label, key, named, reason, field,   j) {
   j = ++M["n"]
   M[j, "label"] = label; M[j, "key"] = label ":" key; M[j, "named"] = named
-  M[j, "reason"] = reason; M[j, "field"] = field; M[j, "banned"] = ""
+  M[j, "reason"] = reason; M[j, "field"] = field; M[j, "banned"] = ""; M[j, "form"] = ""
 }
 # cut(w): w with the last match blanked out, so that it is not found again and is no comment of its own.
 function cut(w, len) { return substr(w, 1, RSTART - 1) " " substr(w, RSTART + (len ? len : RLENGTH)) }
@@ -1010,8 +1033,294 @@ function scan_qlty(M, w, delim,   s, specs, why, at, len, named) {
   return w
 }
 
-# scan(lang, s, M): the suppressions in s, into M (see add). Returns how many.
-function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
+# code_view(lang, s, keep, st): s with the contents of its string literals turned to "x" (blanks kept) and, unless keep,
+# its comments to blanks; as long as s, so that a match in it is a match in s. Test markers are code: they are looked
+# for in it, never in a string or a comment. st: what the lines before left open, which s starts in; what s leaves
+# open is in cv_end. That is a block comment ("*/", followed in JavaScript by the templates around it), a
+# triple-quoted string, or in JavaScript a stack of templates: "`" for the text of a template, "$" for a ${ in it and
+# "{" for a brace in that. Other strings end with their line. It is a lexer, not a parser: code written to look like
+# an open comment or template to it hides what follows, in plain sight of a reviewer.
+function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t, stk, top) {
+  out = ""; n = length(s); q = ""; stk = ""
+  if (substr(st, 1, 2) == "*/") { q = "*/"; stk = substr(st, 3) }
+  else if (st == "\"\"\"" || st == "\047\047\047") q = st
+  else stk = st
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (q == "*/") {
+      p = index(substr(s, i), "*/")
+      e = p ? i + p : n
+      t = substr(s, i, e - i + 1)
+      if (!keep) gsub(/./, " ", t)
+      out = out t; i = e
+      if (p) q = ""
+      continue
+    }
+    if (q != "") {
+      if (substr(s, i, length(q)) == q) { out = out q; i += length(q) - 1; q = ""; continue }
+      if (c == "\\" && i < n && !(q == "\047" && (lang == "sh" || lang == "bats"))) { c = "xx"; i++ }
+      else if (c !~ /[ \t]/) c = "x"
+      out = out c
+      continue
+    }
+    top = substr(stk, length(stk), 1)
+    if (top == "`") {
+      # The text of a template: it ends at a backtick, and holds code in ${ }.
+      if (c == "`") { stk = substr(stk, 1, length(stk) - 1); out = out c }
+      else if (c == "$" && substr(s, i + 1, 1) == "{") { stk = stk "$"; out = out "${"; i++ }
+      else if (c == "\\" && i < n) { out = out "xx"; i++ }
+      else out = out (c ~ /[ \t]/ ? c : "x")
+      continue
+    }
+    if (lang == "js" && c == "`") { stk = stk "`"; out = out c; continue }
+    if (stk != "" && c == "{") { stk = stk "{"; out = out c; continue }
+    # A brace that closes a ${ goes back to the text of its template.
+    if (stk != "" && c == "}") { stk = substr(stk, 1, length(stk) - 1); out = out c; continue }
+    if ((lang == "py" || lang == "scala") && (substr(s, i, 3) == "\"\"\"" || (lang == "py" && substr(s, i, 3) == "\047\047\047"))) {
+      q = substr(s, i, 3); out = out q; i += 2
+      continue
+    }
+    if (c == "\"" || (c == "\047" && lang != "rs" && lang != "scala")) { q = c; out = out c; continue }
+    # A character literal in Rust and Scala, where a lone quote is a lifetime or a symbol.
+    if (c == "\047" && match(substr(s, i), /^\047(\\.|[^\\\047])\047/)) {
+      out = out "\047" substr("xx", 1, RLENGTH - 2) "\047"; i += RLENGTH - 1
+      continue
+    }
+    if (!hash_lang(lang) && c == "/" && substr(s, i + 1, 1) == "*") {
+      out = out (keep ? "/*" : "  "); i++; q = "*/"
+      continue
+    }
+    # A JavaScript regex literal, blanked as a string, so that a "/*" or a backtick in it opens nothing.
+    if (lang == "js" && c == "/" && substr(s, i + 1, 1) != "/" && regex_start(out) && (e = regex_end(s, i))) {
+      t = substr(s, i + 1, e - i - 1)
+      gsub(/[^ \t]/, "x", t)
+      out = out "/" t "/"; i = e
+      continue
+    }
+    e = 0
+    if (hash_lang(lang)) {
+      if (c == "#" && (lang == "py" || i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) e = n
+    } else if (c == "/" && substr(s, i + 1, 1) == "/") e = n
+    if (!e) { out = out c; continue }
+    t = substr(s, i, e - i + 1)
+    if (!keep) gsub(/./, " ", t)
+    out = out t; i = e
+  }
+  cv_end = (q == "*/") ? q stk : (length(q) == 3) ? q : stk
+  return out
+}
+# regex_start(out): a "/" after out, the code view so far, starts an operand, and so a regex literal rather than a
+# division: at the start of the line; after an opening bracket, a comma, an assignment, a colon, a logical operator,
+# "?", "!", "=>", a brace or ";"; after a keyword such as return; or after the condition of if, while or for.
+function regex_start(out,   d, i, ch) {
+  sub(/[ \t]+$/, "", out)
+  if (out == "" || out ~ /[(,=:[!&|?{};]$/ || out ~ /=>$/) return 1
+  if (out ~ /(^|[^a-z0-9_$])(return|typeof|instanceof|case|default|do|else|in|of|new|delete|void|throw|yield|await)$/) return 1
+  if (out !~ /\)$/) return 0
+  d = 0
+  for (i = length(out); i > 0; i--) {
+    ch = substr(out, i, 1)
+    if (ch == ")") d++
+    else if (ch == "(" && --d == 0) return substr(out, 1, i - 1) ~ /(^|[^a-z0-9_$])(if|while|for|with)[ \t]*$/
+  }
+  return 0
+}
+# regex_end(s, i): where the regex literal that starts at position i of s ends, at its closing "/" outside a
+# character class; 0 when the line has none, and so the "/" is no regex literal.
+function regex_end(s, i,   j, ch, class) {
+  class = 0
+  for (j = i + 1; j <= length(s); j++) {
+    ch = substr(s, j, 1)
+    if (ch == "\\") j++
+    else if (ch == "[") class = 1
+    else if (ch == "]") class = 0
+    else if (ch == "/" && !class) return j
+  }
+  return 0
+}
+# depth(c): how many more brackets c opens than it closes.
+function depth(c,   o) {
+  o = gsub(/[([{]/, "&", c)
+  return o - gsub(/[])}]/, "&", c)
+}
+# call_args(c, from): what the brackets that open at position from of c hold, up to the one that closes them (or the
+# end of c).
+function call_args(c, from,   d, i, ch) {
+  d = 0
+  for (i = from; i <= length(c); i++) {
+    ch = substr(c, i, 1)
+    if (ch ~ /[([{]/) d++
+    else if (ch ~ /[])}]/ && --d == 0) return substr(c, from + 1, i - from - 1)
+  }
+  return substr(c, from + 1)
+}
+# given(v): an argument that gives a reason: it has text, and is not None.
+function given(v) {
+  v = trim(v)
+  # A string prefix (f"", r"") is no text.
+  if (match(v, /^[rbuf]+["\047]/)) v = substr(v, RLENGTH)
+  return has_text(v) && v != "none"
+}
+# arg_given(a, pos, kw): whether the arguments a (a code view) give a reason as their positional argument number pos
+# (none when 0) or as the keyword argument kw.
+function arg_given(a, pos, kw,   d, i, ch, cur, k, name) {
+  k = 0; d = 0; cur = ""; a = a ","
+  for (i = 1; i <= length(a); i++) {
+    ch = substr(a, i, 1)
+    if (ch ~ /[([{]/) d++
+    else if (ch ~ /[])}]/) d--
+    if (ch != "," || d != 0) { cur = cur ch; continue }
+    if (cur ~ /^[ \t]*[a-z_][a-z0-9_]*[ \t]*=([^=]|$)/) {
+      name = cur; sub(/^[ \t]*/, "", name); sub(/[ \t]*=.*/, "", name)
+      if (name == kw) { sub(/^[^=]*=/, "", cur); return given(cur) }
+    } else if (++k == pos) return given(cur)
+    cur = ""
+  }
+  return 0
+}
+# js_string(v): an argument that is a string literal.
+function js_string(v) { return trim(v) ~ /^["\047`]/ }
+# test_marker(M, label, reason, field, form, banned): one test marker, into M (see add). Test markers name no rule.
+function test_marker(M, label, reason, field, form, banned,   j) {
+  add(M, label, "", 1, reason, field)
+  j = M["n"]; M[j, "form"] = form; M[j, "banned"] = banned
+}
+function spaces(n) { return sprintf("%" n "s", "") }
+function focus_ban(label) {
+  return label " is not allowed: it runs this test or suite alone and silently drops the rest; remove it"
+}
+
+# js_chain(M, label, nf, described): a chain of it, test, describe, suite, context or specify, such as it.skip,
+# describe.only.each or test.describe.skip: a focus marker with .only anywhere in it, a skip with .skip, .skipIf, .todo
+# or .fixme, and no marker otherwise. nf: a comment gives a reason; described: the description of a Playwright skip
+# does.
+function js_chain(M, label, nf, described,   segs, nseg, i, focus, skip, form) {
+  nseg = split(tolower(label), segs, ".")
+  focus = 0; skip = ""
+  for (i = 2; i <= nseg; i++) {
+    if (segs[i] == "only") focus = 1
+    else if (segs[i] ~ /^(skip|skipif|todo|fixme)$/ && skip == "") skip = segs[i]
+  }
+  if (focus) { test_marker(M, label, 0, 1, "", focus_ban(label)); return }
+  if (skip == "") return
+  form = label "(\"…\", …) // <why>"
+  if (skip == "skipif") form = label "(process.platform === \"win32\")(\"…\", …) // <why>"
+  if (skip == "todo") form = label "(\"…\") // <why>"
+  test_marker(M, label, nf || described, 0, form)
+}
+# js_call(M, label, nf): a call of fit or fdescribe, focus markers, or of xit, xdescribe, xtest, xcontext or xspecify.
+function js_call(M, label, nf) {
+  if (tolower(label) ~ /^f/) test_marker(M, label, 0, 1, "", focus_ban(label))
+  else test_marker(M, label, nf, 0, label "(\"…\", …) // <why>")
+}
+
+# scan_tests(lang, c, s, M, nf): the test markers in c, the code view of s, into M (see add): skips, which give a
+# reason, and focus markers, which never pass. nf: a comment on the line gives a reason, for a skip without a field.
+# Each marker found is blanked out of c, so that it is not found again.
+function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, l, why, segs, form) {
+  # A blank in front, so that the left edge of a marker is always a character.
+  c = " " c; s = " " s
+  if (lang == "py") {
+    while (match(c, /[^a-z0-9_.](pytest\.)?mark\.(skipif|skip|xfail)|[^a-z0-9_.]pytest\.(skip|xfail)|[^a-z0-9_.]unittest\.(skipif|skipunless|skip|expectedfailure)|[]a-z0-9_)]\.skiptest/)) {
+      at = RSTART + 1; len = RLENGTH - 1
+      t = substr(c, at, len)
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      if (substr(c, at + len, 1) ~ /[a-z0-9_.]/) continue
+      if (t ~ /skiptest$/) { at += 1; len = 8; t = "skiptest" }
+      label = substr(s, at, len)
+      if (substr(c, at - 1, 1) == "@") label = "@" label
+      kind = t; sub(/^pytest\./, "", kind)
+      a = ""
+      if (match(substr(c, at + len), /^[ \t]*\(/)) a = call_args(c, at + len + RLENGTH - 1)
+      if (kind == "mark.skip") test_marker(M, label, arg_given(a, 1, "reason"), 1, "@pytest.mark.skip(reason=\"<why>\")")
+      else if (kind == "mark.skipif") test_marker(M, label, arg_given(a, 0, "reason"), 1, "@pytest.mark.skipif(sys.platform == \"win32\", reason=\"<why>\")")
+      else if (kind == "mark.xfail") test_marker(M, label, arg_given(a, 0, "reason"), 1, "@pytest.mark.xfail(reason=\"<why>\")")
+      else if (kind == "skip" || kind == "xfail") test_marker(M, label, arg_given(a, 1, "reason"), 1, "pytest." kind "(\"<why>\")")
+      else if (kind == "unittest.skip") test_marker(M, label, arg_given(a, 1, "reason"), 1, "@unittest.skip(\"<why>\")")
+      else if (kind == "unittest.skipif" || kind == "unittest.skipunless") test_marker(M, label, arg_given(a, 2, "reason"), 1, "@" substr(s, at, len) "(sys.platform == \"win32\", \"<why>\")")
+      else if (kind == "unittest.expectedfailure") test_marker(M, label, nf, 0, "@unittest.expectedFailure  # <why>")
+      else test_marker(M, label, arg_given(a, 1, "reason"), 1, "self.skipTest(\"<why>\")")
+    }
+  } else if (lang == "js" && use_parsed) {
+    # A file ast-grep parsed: its markers on these lines, as ast-grep found them, and a reason in a comment that
+    # ast-grep found on the line.
+    for (l = cur_from; l <= cur_to; l++) {
+      why = scan_same && ((cur_file, l) in pm_comment)
+      for (i = 1; i <= pm_n[cur_file, l]; i++) {
+        kind = pm_kind[cur_file, l, i]; label = pm_label[cur_file, l, i]
+        if (kind == "chain") js_chain(M, label, why, ((cur_file, l, pm_col[cur_file, l, i]) in pm_described))
+        else if (kind == "call") js_call(M, label, why)
+      }
+    }
+  } else if (lang == "js") {
+    # A file of a kind ast-grep does not parse (vue, svelte), or a removed line: the code view.
+    # A chain such as it.skip, describe.only.each or test.describe.skip.
+    while (match(c, /[^a-z0-9_$.](it|test|describe|suite|context|specify)([ \t]*\.[ \t]*[a-z_$][a-z0-9_$]*)+/)) {
+      at = RSTART + 1; len = RLENGTH - 1
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      label = substr(s, at, len); gsub(/[ \t]/, "", label)
+      why = 0
+      # test.skip(condition, "<why>") in Playwright: a description after a first argument that is no test name.
+      if (match(substr(c, at + len), /^[ \t]*\(/)) {
+        a = call_args(c, at + len + RLENGTH - 1)
+        if (split(a, segs, ",") >= 2 && !js_string(segs[1]) && js_string(segs[2]) && given(segs[2])) why = 1
+      }
+      js_chain(M, label, nf, why)
+    }
+    while (match(c, /[^a-z0-9_$.](fit|fdescribe|xit|xdescribe|xtest|xcontext|xspecify)[ \t]*\(/)) {
+      at = RSTART + 1; t = substr(c, at, RLENGTH - 1); sub(/[ \t]*\($/, "", t); len = length(t)
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      js_call(M, substr(s, at, len), nf)
+    }
+  } else if (lang == "rs") {
+    while (match(c, /#\[[ \t]*ignore[ \t]*(=[ \t]*"[^"]*")?[ \t]*\]/)) {
+      t = substr(c, RSTART, RLENGTH); why = ""
+      c = substr(c, 1, RSTART - 1) spaces(RLENGTH) substr(c, RSTART + RLENGTH)
+      if (match(t, /"[^"]*"/)) why = substr(t, RSTART + 1, RLENGTH - 2)
+      test_marker(M, "#[ignore]", has_text(why), 1, "#[ignore = \"<why>\"]")
+    }
+    # A conditional one: #[cfg_attr(<condition>, ignore = "<why>")].
+    while (match(c, /#\[[ \t]*cfg_attr[ \t]*\(([^()]|\([^()]*\))*\)[ \t]*\]/)) {
+      t = substr(c, RSTART, RLENGTH)
+      c = substr(c, 1, RSTART - 1) spaces(RLENGTH) substr(c, RSTART + RLENGTH)
+      if (!match(t, /[(,][ \t]*ignore[ \t]*(=[ \t]*"[^"]*")?[ \t]*[,)]/)) continue
+      t = substr(t, RSTART, RLENGTH); why = ""
+      if (match(t, /"[^"]*"/)) why = substr(t, RSTART + 1, RLENGTH - 2)
+      test_marker(M, "#[cfg_attr(…, ignore)]", has_text(why), 1, "#[cfg_attr(miri, ignore = \"<why>\")]")
+    }
+  } else if (lang == "scala") {
+    # "<name>".only and "<name>".ignore in munit, options of a string literal, after other options too
+    # ("<name>".tag(Slow).only), or of new TestOptions("<name>").
+    while (match(c, /("[ \t]*(\.[ \t]*[a-z_][a-z0-9_]*[ \t]*\(([^()]|\([^()]*\))*\)[ \t]*)*|testoptions[ \t]*\([^()]*\)[ \t]*)\.[ \t]*(only|ignore)/)) {
+      at = RSTART; len = RLENGTH; t = substr(c, at, len)
+      c = substr(c, 1, at) spaces(len - 1) substr(c, at + len)
+      if (substr(c, at + len, 1) ~ /[a-z0-9_]/) continue
+      if (t ~ /only$/) test_marker(M, ".only", 0, 1, "", focus_ban("test(\"…\".only)"))
+      else test_marker(M, ".ignore", nf, 0, "test(\"…\".ignore) // <why>")
+    }
+    # In ScalaTest, ignore("<name>") { … }, ignore should …, "<name>" ignore { … }, and the @Ignore annotation.
+    while (match(c, /[^a-z0-9_.]@?ignore([ \t]*\(|[ \t]+(should|must|can|in)([^a-z0-9_]|$)|[^a-z0-9_]|$)/)) {
+      at = RSTART + 1; t = substr(c, at)
+      match(t, /^@?ignore/); len = RLENGTH
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      if (t ~ /^@/) test_marker(M, "@Ignore", nf, 0, "@Ignore // <why>")
+      else if (t ~ /^ignore([ \t]*[({]|[ \t]+(should|must|can|in)([^a-z0-9_]|$))/) test_marker(M, "ignore", nf, 0, "ignore(\"…\") { … } // <why>")
+    }
+  } else if (lang == "bats") {
+    # skip where a command starts, with its argument: the reason bats prints.
+    while (match(c, /(^[ \t]*|[;&|({][ \t]*|[ \t](then|do|else)[ \t]+)skip([ \t;&|]|$)/)) {
+      t = substr(c, RSTART, RLENGTH); at = RSTART + index(t, "skip") - 1
+      why = substr(c, at + 4)
+      if (match(why, /[;&|)]/)) why = substr(why, 1, RSTART - 1)
+      c = substr(c, 1, at - 1) "    " substr(c, at + 4)
+      test_marker(M, "skip", has_text(why), 1, "skip \"<why>\"")
+    }
+  }
+}
+
+# scan(lang, s, M, cv, tv): the suppressions in s, into M (see add), test markers included. Returns how many. cv and
+# tv: the code views of s, without and with its comments (see code_view), when s joins several lines; computed otherwise.
+function scan(lang, s, M, cv, tv,   w, t, at, len, rules, why, label, j, k, same, c) {
   M["n"] = 0
   w = tolower(s)
   if (lang == "py") {
@@ -1033,7 +1342,7 @@ function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
       add(M, label, "", 1, 0, 0)
     }
     w = scan_qlty(M, w, "#")
-  } else if (lang == "sh") {
+  } else if (lang == "sh" || lang == "bats") {
     while (match(w, /#[ \t]*shellcheck[ \t]+([a-z]+=[^ \t]*[ \t]+)*disable=[^ \t]*/)) {
       t = substr(w, RSTART, RLENGTH); w = cut(w)
       rules = t; sub(/.*disable=/, "", rules)
@@ -1119,6 +1428,11 @@ function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
   # A marker without a reason field takes its reason from a comment left on the line.
   same = trailing_comment(lang, w)
   for (k = 1; k <= M["n"]; k++) if (!M[k, "field"]) M[k, "reason"] = same
+  if ((use_parsed && lang == "js") || tolower(s) ~ test_hint[lang]) {
+    if (cv == "") { cv = code_view(lang, tolower(s), 0); tv = code_view(lang, tolower(s), 1) }
+    scan_same = same
+    scan_tests(lang, cv, s, M, same && trailing_comment(lang, tv))
+  }
   return M["n"]
 }
 
@@ -1129,6 +1443,7 @@ function isnew(n, ln) {
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 
 FILENAME == ARGV[1] {
+  use_parsed = 0
   t = index($0, "\t")
   path = unquote(substr($0, 1, t - 1))
   lang = removed_lang(path)
@@ -1141,27 +1456,47 @@ FILENAME == ARGV[2] {
   next
 }
 FNR == 1 {
-  n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""
+  n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""; state = ""
   lang = ext_lang(name)
+  # JavaScript and TypeScript that ast-grep parses: its test markers come from ast-grep.
+  parsed = (FILENAME in parsed_set)
   if (lang == "none") lang = shebang_lang($0)
+  # A Python file is also held whole, so that the call of a skip is read over the lines that follow.
+  split("", buf)
+  if (lang == "py") { nb = 0; while ((getline l < FILENAME) > 0) buf[++nb] = l; close(FILENAME) }
 }
 lang == "" { next }
 {
-  line = $0; at = FNR; text = $0; fresh = isnew(n, FNR); w = tolower($0)
+  line = $0; at = FNR; text = $0; fresh = isnew(n, FNR); w = tolower($0); cv = ""; tv = ""
+  # The code view of a line starts in what the lines before left open: a block comment, a multi-line string.
+  if (state != "" || w ~ opener) { tv = code_view(lang, w, 1, state); cv = code_view(lang, w, 0, state); state = cv_end }
   # An attribute or a block comment over several lines is read whole; it is new when any of its lines is.
   if ((lang == "rs" && w ~ /#!?\[[ \t]*(allow|expect)[ \t]*\(/ && w !~ /\)[ \t]*\]/) ||
       (lang == "js" && w ~ /\/\*[ \t]*(eslint|oxlint)-disable/ && w !~ /\/\*[ \t]*(eslint|oxlint)-disable.*\*\//)) {
+    if (cv == "") { tv = code_view(lang, w, 1, ""); cv = code_view(lang, w, 0, "") }
     nxt = $0
     for (j = 0; j < 50 && (getline nxt) > 0; j++) {
       text = text " " nxt
+      tv = tv " " code_view(lang, tolower(nxt), 1, state)
+      cv = cv " " code_view(lang, tolower(nxt), 0, state); state = cv_end
       if (isnew(n, FNR)) fresh = 1
       if ((lang == "rs" && nxt ~ /\)[ \t]*\]/) || (lang == "js" && nxt ~ /\*\//)) break
     }
     $0 = nxt
+  } else if (fresh && lang == "py" && w ~ py_call) {
+    # The call of a Python skip over several lines: its arguments are read from the lines that follow, one at a time
+    # for every other marker; the skip is new when its own line is.
+    if (cv == "") { tv = code_view(lang, w, 1, ""); cv = code_view(lang, w, 0, "") }
+    st = state
+    for (j = FNR + 1; (d = depth(cv)) > 0 && j in buf && j <= FNR + 50; j++) {
+      cv = cv " " code_view(lang, tolower(buf[j]), 0, st); st = cv_end
+    }
   }
   above = prev
   prev = $0
-  if (!fresh || scan(lang, text, M) == 0) next
+  use_parsed = parsed; cur_file = FILENAME; cur_from = at; cur_to = FNR
+  if (!fresh || scan(lang, text, M, cv, tv) == 0) next
+  use_parsed = 0
   checked_above = 0
   for (k = 1; k <= M["n"]; k++) {
     reason = M[k, "reason"]
@@ -1172,10 +1507,11 @@ lang == "" { next }
     if (M[k, "banned"] == "" && M[k, "named"] && reason) continue
     if (base[name, M[k, "key"]] > 0) { base[name, M[k, "key"]]--; continue }
     label = M[k, "label"]
+    f = (M[k, "form"] != "") ? M[k, "form"] : form_of(label)
     if (M[k, "banned"] != "") msg = M[k, "banned"]
-    else if (!M[k, "named"] && !reason) msg = label " names no rule and gives no reason; write it like: " form_of(label) (M[k, "field"] ? "" : " (or with the reason in a comment on the line above)")
-    else if (!M[k, "named"]) msg = label " names no rule; name the one it silences, like: " form_of(label)
-    else msg = label " gives no reason; give one, like: " form_of(label) (M[k, "field"] ? "" : " (or in a comment on the line above)")
+    else if (!M[k, "named"] && !reason) msg = label " names no rule and gives no reason; write it like: " f (M[k, "field"] ? "" : " (or with the reason in a comment on the line above)")
+    else if (!M[k, "named"]) msg = label " names no rule; name the one it silences, like: " f
+    else msg = label " gives no reason; give one, like: " f (M[k, "field"] ? "" : " (or in a comment on the line above)")
     printf "%s:%d: %s\n    %s\n", name, at, msg, trim(line)
     bad++
   }
@@ -1192,9 +1528,74 @@ END {
 }
 '
 
+# The test markers of JavaScript and TypeScript, as ast-grep rules for each language it parses them as (LANG): a chain
+# of it, test, describe, suite, context or specify (the awk script tells skips and focus markers apart by its names),
+# a skip whose description gives its reason (Playwright's test.skip(<condition>, "<why>")), and the comments, which
+# give a skip its reason.
+IFS= read -r -d '' test_marker_rules <<'YAML' || true
+id: chain
+language: LANG
+rule:
+  kind: member_expression
+  regex: '^(it|test|describe|suite|context|specify)(\s*\.\s*[A-Za-z_$][\w$]*)+$'
+  not:
+    inside:
+      kind: member_expression
+      field: object
+---
+id: described
+language: LANG
+rule:
+  kind: member_expression
+  regex: '\.\s*(skip|fixme)$'
+  inside:
+    kind: call_expression
+    field: function
+    has:
+      field: arguments
+      all:
+        - has:
+            nthChild: 1
+            not:
+              any:
+                - kind: string
+                - kind: template_string
+        - has:
+            nthChild: 2
+            any:
+              - kind: string
+              - kind: template_string
+            regex: '[^\s"''`]'
+---
+id: comment
+language: LANG
+rule:
+  kind: comment
+YAML
+# A call of one of Jasmine's and Jest's global functions (NAME), alone or through .each or .failing; any other use of
+# the name (fit.width) is not one. A function or variable of the file's own with that name is no exception: each call
+# of it is a marker.
+IFS= read -r -d '' test_call_rule <<'YAML' || true
+id: call
+language: LANG
+rule:
+  kind: identifier
+  regex: '^NAME$'
+  any:
+    - inside:
+        kind: call_expression
+        field: function
+    - inside:
+        kind: member_expression
+        field: object
+        has:
+          field: property
+          regex: '^(each|failing)$'
+YAML
+
 builtin_suppressions() {
-	local diff removed ranges records path first last n=0 rc=0
-	local -a files=()
+	local diff removed ranges records path first last marks found parsed_list lang name rules="" n=0 rc=0
+	local -a files=() parsed=()
 	local -A position=()
 	parse_base_option suppressions "$@"
 	find_repo
@@ -1215,7 +1616,45 @@ builtin_suppressions() {
 		printf '%s\t%s\t%s\n' "${position[$path]}" "$first" "$last"
 	done <"$records" >"$ranges"
 	[ "$n" -gt 0 ] || finish 0
-	LC_ALL=C awk "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
+	# The test markers of JavaScript and TypeScript come from ast-grep's parser, which tells code from strings,
+	# comments, regex literals, templates and JSX. It runs from / with absolute paths, so that no sgconfig.yml of the
+	# repo applies.
+	tmp_file marks
+	tmp_file parsed_list
+	for path in "${files[@]}"; do
+		case ${path##*/} in
+		?*.js | ?*.jsx | ?*.mjs | ?*.cjs | ?*.ts | ?*.tsx | ?*.mts | ?*.cts) ;;
+		*) continue ;;
+		esac
+		# ast-grep skips a file that is not UTF-8 without a word and stops on a name that is not, and a tab, a newline
+		# or a backslash in a name would not come back through the TSV below: those files keep the lexer.
+		case $path in *[$'\t\n\r\\']*) continue ;; esac
+		if printf '%s\n' "$path" | LC_ALL=C.UTF-8 grep -qaxv '.*' || LC_ALL=C.UTF-8 grep -qaxv '.*' -- "$path"; then
+			continue
+		fi
+		parsed+=("$PWD/${path#./}")
+		printf '%s\n' "$path" >>"$parsed_list"
+	done
+	if [ ${#parsed[@]} -gt 0 ]; then
+		if ! command -v ast-grep >/dev/null; then
+			echo "assay: cannot find ast-grep on the PATH, which reads the test markers of JavaScript and TypeScript" >&2
+			finish 127
+		fi
+		for lang in JavaScript TypeScript Tsx; do
+			rules+="${rules:+$'\n---\n'}${test_marker_rules//LANG/$lang}"
+			for name in fit fdescribe xit xdescribe xtest xcontext xspecify; do
+				rules+=$'\n---\n'"${test_call_rule//LANG/$lang}"
+				rules=${rules//NAME/$name}
+			done
+		done
+		tmp_file found
+		(cd / && ast-grep scan --inline-rules "$rules" --json=stream "${parsed[@]}") >"$found" ||
+			die "ast-grep cannot read the JavaScript and TypeScript files that hold new code"
+		jq -r --arg root "$PWD/" '[(.file | ltrimstr($root)), .range.start.line + 1, .range.start.column, .ruleId,
+			(if .ruleId == "comment" then "" else .text | gsub("\\s"; "") end)] | @tsv' \
+			"$found" >"$marks" || die "cannot read ast-grep's test markers"
+	fi
+	LC_ALL=C awk -v parsed_marks="$marks" -v parsed_list="$parsed_list" "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
 	case $rc in
 	0 | 1) finish "$rc" ;;
 	*) die "cannot read the files that hold new code (awk exit $rc)" ;;
