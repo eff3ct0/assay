@@ -719,6 +719,10 @@ security boundary: matching command text can be evaded (`bash -c`, variables), a
   `pre-push`. With `programs.git.enable` off they are not written, and evaluation warns.
 - `ASSAY_HITS_LOG` set to `$XDG_STATE_HOME/assay/hits.jsonl` in the user's environment (`home.sessionVariables`), so
   only this machine records [hits](#the-hits-log).
+- `programs.assay.hits.roots`: the directories whose repos record hits, by default `[ programs.assay.collect.root ]`
+  (`~/git`), set beside it as `ASSAY_HITS_ROOTS`, joined with `:`. A throwaway repo elsewhere, such as one a critic
+  builds in a temporary directory, writes nothing. Absolute paths without `:`; the empty list sets no
+  `ASSAY_HITS_ROOTS`, and every repo records hits.
 - assay's skills (`skills/<name>/SKILL.md`, today [`assay-rule`](skills/assay-rule/SKILL.md) and
   [`assay-property`](skills/assay-property/SKILL.md)), linked at
   `~/.claude/skills/<name>`, where Claude Code loads them and `/<name>` invokes one, and at
@@ -876,6 +880,14 @@ repo's devenv.
 {"v":1,"time":"2026-11-18T21:05:10Z","source":"guard","repo":"/path/to/repo","agent":"claude-code","event":"PreToolUse","tool":"Bash","rule":"no-clone","decision":"deny"}
 {"v":1,"time":"2026-11-18T21:06:00Z","source":"git-hook","repo":"/path/to/repo","agent":"claude-code","hook":"pre-push","rule":"agent-branch"}
 ```
+
+When `ASSAY_HITS_ROOTS` is set as well, a colon-separated list of absolute directories, only a repo whose main
+checkout is one of them or under one writes a line; outside any repo, the guard's working directory (the event's cwd)
+stands for it. Both sides are compared with symlinks resolved, and an empty or relative entry is no root. Every source
+follows it: a throwaway repo in a temporary directory writes nothing, whatever runs there. With `ASSAY_HITS_ROOTS`
+unset or empty, every repo writes, as before it existed: a machine that sets only `ASSAY_HITS_LOG` keeps logging
+everything. The home-manager module sets it from `programs.assay.hits.roots`. To keep one run inside a root out of the
+log, run it with `ASSAY_HITS_LOG` unset.
 
 ## Nightly collection
 

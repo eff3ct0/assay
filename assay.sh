@@ -119,10 +119,29 @@ trap 'echo >&2; finish 130' INT TERM
 # assay's own git calls never fetch, not even the missing objects of a partial clone. Checks don't see this function.
 git() { GIT_NO_LAZY_FETCH=1 command git "$@"; }
 
-# The hits log: one JSON object per line, appended to ASSAY_HITS_LOG only when it is set. Every source writes
-# through log_hit <source> <filter> [<jq option>...]: the fields every line has (v, time, source, repo, agent), then
-# the source's own, which the jq filter builds from the jq options given. Best-effort: a failure writes nothing,
-# prints nothing and changes no exit code.
+# hits_in_roots <path>: whether a hit at <path> belongs in the log: ASSAY_HITS_ROOTS is unset or empty, or <path> is
+# one of its colon-separated absolute roots or under one. Both sides are compared with symlinks resolved; an entry
+# that is empty or not absolute is no root.
+hits_in_roots() {
+	local path root
+	local -a roots=()
+	[ -n "${ASSAY_HITS_ROOTS:-}" ] || return 0
+	path=$(realpath -m -- "$1") || return 1
+	IFS=: read -r -a roots <<<"$ASSAY_HITS_ROOTS"
+	for root in "${roots[@]}"; do
+		[[ $root == /* ]] || continue
+		root=$(realpath -m -- "$root") || continue
+		if [[ $path == "$root" || $path == "${root%/}/"* ]]; then return 0; fi
+	done
+	return 1
+}
+
+# The hits log: one JSON object per line, appended to ASSAY_HITS_LOG only when it is set, and, when ASSAY_HITS_ROOTS
+# is set, only for a repo under one of its roots (outside any repo, the working directory stands for it): a
+# throwaway repo in a temporary directory writes nothing. Every source writes through
+# log_hit <source> <filter> [<jq option>...]: the fields every line has (v, time, source, repo, agent), then the
+# source's own, which the jq filter builds from the jq options given. Best-effort: a failure writes nothing, prints
+# nothing and changes no exit code.
 log_hit() {
 	local source=$1 filter=$2 common repo="" line
 	shift 2
@@ -130,6 +149,7 @@ log_hit() {
 	{
 		# The main checkout, the same from any of its worktrees: the parent of the common git directory.
 		if common=$(git rev-parse --path-format=absolute --git-common-dir); then repo=${common%/.git}; fi
+		hits_in_roots "${repo:-$PWD}" || return 0
 		line=$(jq -nc --arg source "$source" --arg repo "$repo" --arg agent "${ASSAY_AGENT:-}" "$@" '
       def text_or_null: if . == "" then null else . end;
       {v: 1, time: (now | todate), source: $source, repo: ($repo | text_or_null), agent: ($agent | text_or_null)}

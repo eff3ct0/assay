@@ -1,6 +1,6 @@
 # assay's home-manager module, flake.nix's homeManagerModules.default: the CLI on the user's PATH, the machine's rule
 # list (programs.assay.rules) rendered into the one JSON file that `assay guard` and `assay git-hook` read with
-# --rules, the global git hooks registered in the user's git config, the hits log's path, and assay's skills
+# --rules, the global git hooks registered in the user's git config, the hits log's path and roots, and assay's skills
 # (skills/) where Claude Code and OpenCode load them. assay ships no rules: a machine's live in its own configuration.
 # A harness's hooks (Claude Code's managed settings, an OpenCode plugin) call `assay guard --rules <rulesFile>`;
 # wiring them is the machine's.
@@ -296,6 +296,21 @@ in
         description = "Owners whose main checkouts are collected.";
       };
     };
+    hits.roots = mkOption {
+      type = types.listOf (types.strMatching "/[^:]*");
+      default = [ cfg.collect.root ];
+      defaultText = lib.literalExpression "[ config.programs.assay.collect.root ]";
+      example = [
+        "/home/alice/git"
+        "/srv/work"
+      ];
+      description = ''
+        The directories whose repos record hits, set as `ASSAY_HITS_ROOTS` (joined with `:`) beside `ASSAY_HITS_LOG`:
+        `assay check`, `assay guard` and `assay git-hook` write a hit only when the repo's main checkout is one of
+        them or under one (outside any repo, the working directory), so a throwaway repo in a temporary directory
+        writes nothing. Absolute paths without `:`. The empty list sets no variable, and every repo records hits.
+      '';
+    };
     rulesFile = mkOption {
       type = types.path;
       readOnly = true;
@@ -344,7 +359,10 @@ in
     home = {
       packages = [ cfg.package ];
       # Only this machine records hits: CI and other machines leave ASSAY_HITS_LOG unset.
-      sessionVariables.ASSAY_HITS_LOG = lib.mkDefault "${config.xdg.stateHome}/assay/hits.jsonl";
+      sessionVariables = {
+        ASSAY_HITS_LOG = lib.mkDefault "${config.xdg.stateHome}/assay/hits.jsonl";
+        ASSAY_HITS_ROOTS = lib.mkIf (cfg.hits.roots != [ ]) (lib.concatStringsSep ":" cfg.hits.roots);
+      };
       # The skills, where Claude Code loads a user's skills (which `/<name>` also invokes) and where OpenCode does
       # (below). OpenCode reads ~/.claude/skills too, and lists a skill found in both places once.
       file = skillFiles ".claude/skills";

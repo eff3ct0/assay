@@ -632,6 +632,21 @@ let
     programs.assay.enable = true;
   };
   disabled = homeWith { programs.assay.rules = [ rule ]; };
+  hitsRoots = homeWith {
+    programs.assay = {
+      enable = true;
+      hits.roots = [
+        "/home/alice/git"
+        "/srv/work"
+      ];
+    };
+  };
+  noHitsRoots = homeWith {
+    programs.assay = {
+      enable = true;
+      hits.roots = [ ];
+    };
+  };
 
   homeExpectations = {
     "a relative workspaceRoot fails evaluation" =
@@ -729,6 +744,29 @@ let
       };
     "ASSAY_HITS_LOG is in the user's state directory" =
       homeConfig.home.sessionVariables.ASSAY_HITS_LOG == "/home/alice/.local/state/assay/hits.jsonl";
+    "ASSAY_HITS_ROOTS defaults to the collector's root, ~/git" =
+      homeConfig.home.sessionVariables.ASSAY_HITS_ROOTS == "/home/alice/git";
+    "ASSAY_HITS_ROOTS joins the roots given with colons" =
+      hitsRoots.config.home.sessionVariables.ASSAY_HITS_ROOTS == "/home/alice/git:/srv/work";
+    "with no roots, ASSAY_HITS_ROOTS is not set" =
+      !(noHitsRoots.config.home.sessionVariables ? ASSAY_HITS_ROOTS);
+    "a relative root, or one with a colon, fails evaluation" =
+      lib.all
+        (
+          roots:
+          !(builtins.tryEval
+            (homeWith {
+              programs.assay = {
+                enable = true;
+                hits = { inherit roots; };
+              };
+            }).activationPackage.drvPath
+          ).success
+        )
+        [
+          [ "git" ]
+          [ "/a:b" ]
+        ];
     "without programs.git, a warning says no commit or push runs the rules" = lib.any (
       w: lib.hasInfix "no commit or push runs assay's rules" w
     ) withoutGit.config.warnings;

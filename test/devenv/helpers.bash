@@ -36,7 +36,7 @@ setup_file() {
 	git config --global init.defaultBranch main
 	git config --global gc.auto 0
 	git config --global maintenance.auto false
-	unset ASSAY_CONFIG ASSAY_BASE ASSAY_SEED GITHUB_EVENT_PATH ASSAY_HITS_LOG ASSAY_AGENT
+	unset ASSAY_CONFIG ASSAY_BASE ASSAY_SEED GITHUB_EVENT_PATH ASSAY_HITS_LOG ASSAY_HITS_ROOTS ASSAY_AGENT
 	export NIXPKGS_REV
 	NIXPKGS_REV=$(jq -r .nodes.nixpkgs.locked.rev "$BATS_TEST_DIRNAME/../../flake.lock")
 	export ASSAY=$BATS_FILE_TMPDIR/assay
