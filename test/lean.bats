@@ -419,3 +419,24 @@ LEAN
 	[ "${lines[1]}" = "  statement changed: Proofs.Hash.len_le" ]
 	[[ ${lines[2]} == "ok   demo "* ]]
 }
+
+@test "a # command ends a statement only where it starts a line: a variable named as a command under a prefix notation is part of it" {
+	statements
+	cat >lean/Proofs/Time.lean <<'LEAN'
+prefix:max "#" => List.length
+
+theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h
+
+theorem len_time' (time t : List Nat) (h : #time ≤ #t) :
+    #time ≤ #t := h
+LEAN
+	git add lean
+	git commit --quiet -m time
+	sed -i 's/^theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h$/theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t + 1 := Nat.le_succ_of_le h/; s/^    #time ≤ #t := h$/    #time ≤ #t + 1 := Nat.le_succ_of_le h/' \
+		lean/Proofs/Time.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Time.len_time" ]
+	[ "${lines[2]}" = "  statement changed: Proofs.Time.len_time'" ]
+	[[ ${lines[3]} == "ok   demo "* ]]
+}
