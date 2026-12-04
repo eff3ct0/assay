@@ -899,6 +899,15 @@ BEGIN {
   split("a b t n v f r", names, " ")
   for (i = 1; i <= 7; i++) escaped[names[i]] = sprintf("%c", i + 6)
   escaped["\""] = "\""; escaped["\\"] = "\\"
+  # The test markers ast-grep found in the JavaScript and TypeScript files: "<path>\t<line>\t<kind>\t<label>".
+  if (parsed_marks != "") {
+    while ((getline l < parsed_marks) > 0) {
+      split(l, pf, "\t"); k = "./" pf[1]
+      if (pf[3] == "described") { pm_described[k, pf[2], pf[4]] = 1; continue }
+      j = ++pm_n[k, pf[2]]; pm_kind[k, pf[2], j] = pf[3]; pm_label[k, pf[2], j] = pf[4]
+    }
+    close(parsed_marks)
+  }
   # What a line with a test marker holds, which spares the others a code view.
   test_hint["py"] = "skip|xfail|expectedfailure"
   test_hint["js"] = "only|skip|todo|fixme|fit|fdescribe|x(it|describe|test|context|specify)"
@@ -1173,10 +1182,34 @@ function focus_ban(label) {
   return label " is not allowed: it runs this test or suite alone and silently drops the rest; remove it"
 }
 
+# js_chain(M, label, nf, described): a chain of it, test, describe, suite, context or specify, such as it.skip,
+# describe.only.each or test.describe.skip: a focus marker with .only anywhere in it, a skip with .skip, .skipIf, .todo
+# or .fixme, and no marker otherwise. nf: a comment gives a reason; described: the description of a Playwright skip
+# does.
+function js_chain(M, label, nf, described,   segs, nseg, i, focus, skip, form) {
+  nseg = split(tolower(label), segs, ".")
+  focus = 0; skip = ""
+  for (i = 2; i <= nseg; i++) {
+    if (segs[i] == "only") focus = 1
+    else if (segs[i] ~ /^(skip|skipif|todo|fixme)$/ && skip == "") skip = segs[i]
+  }
+  if (focus) { test_marker(M, label, 0, 1, "", focus_ban(label)); return }
+  if (skip == "") return
+  form = label "(\"…\", …) // <why>"
+  if (skip == "skipif") form = label "(process.platform === \"win32\")(\"…\", …) // <why>"
+  if (skip == "todo") form = label "(\"…\") // <why>"
+  test_marker(M, label, nf || described, 0, form)
+}
+# js_call(M, label, nf): a call of fit or fdescribe, focus markers, or of xit, xdescribe, xtest, xcontext or xspecify.
+function js_call(M, label, nf) {
+  if (tolower(label) ~ /^f/) test_marker(M, label, 0, 1, "", focus_ban(label))
+  else test_marker(M, label, nf, 0, label "(\"…\", …) // <why>")
+}
+
 # scan_tests(lang, c, s, M, nf): the test markers in c, the code view of s, into M (see add): skips, which give a
 # reason, and focus markers, which never pass. nf: a comment on the line gives a reason, for a skip without a field.
 # Each marker found is blanked out of c, so that it is not found again.
-function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, why, segs, seg, nseg, focus, skip, q, form) {
+function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, l, why, segs, form) {
   # A blank in front, so that the left edge of a marker is always a character.
   c = " " c; s = " " s
   if (lang == "py") {
@@ -1200,38 +1233,34 @@ function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, why, seg
       else if (kind == "unittest.expectedfailure") test_marker(M, label, nf, 0, "@unittest.expectedFailure  # <why>")
       else test_marker(M, label, arg_given(a, 1, "reason"), 1, "self.skipTest(\"<why>\")")
     }
+  } else if (lang == "js" && use_parsed) {
+    # A file ast-grep parsed: its markers on these lines, as ast-grep found them.
+    for (l = cur_from; l <= cur_to; l++) {
+      for (i = 1; i <= pm_n[cur_file, l]; i++) {
+        kind = pm_kind[cur_file, l, i]; label = pm_label[cur_file, l, i]
+        if (kind == "chain") js_chain(M, label, nf, ((cur_file, l, label) in pm_described))
+        else if (kind == "call") js_call(M, label, nf)
+      }
+    }
   } else if (lang == "js") {
+    # A file of a kind ast-grep does not parse (vue, svelte), or a removed line: the code view.
     # A chain such as it.skip, describe.only.each or test.describe.skip.
     while (match(c, /[^a-z0-9_$.](it|test|describe|suite|context|specify)(\.[a-z_$][a-z0-9_$]*)+/)) {
       at = RSTART + 1; len = RLENGTH - 1
-      t = substr(c, at, len)
       c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
-      nseg = split(t, segs, ".")
-      focus = 0; skip = ""
-      for (i = 2; i <= nseg; i++) {
-        if (segs[i] == "only") focus = 1
-        else if (segs[i] ~ /^(skip|skipif|todo|fixme)$/ && skip == "") skip = segs[i]
-      }
       label = substr(s, at, len)
-      if (focus) { test_marker(M, label, 0, 1, "", focus_ban(label)); continue }
-      if (skip == "") continue
-      why = nf
+      why = 0
       # test.skip(condition, "<why>") in Playwright: a description after a first argument that is no test name.
       if (match(substr(c, at + len), /^[ \t]*\(/)) {
         a = call_args(c, at + len + RLENGTH - 1)
         if (split(a, segs, ",") >= 2 && !js_string(segs[1]) && js_string(segs[2]) && given(segs[2])) why = 1
       }
-      form = label "(\"…\", …) // <why>"
-      if (skip == "skipif") form = label "(process.platform === \"win32\")(\"…\", …) // <why>"
-      if (skip == "todo") form = label "(\"…\") // <why>"
-      test_marker(M, label, why, 0, form)
+      js_chain(M, label, nf, why)
     }
     while (match(c, /[^a-z0-9_$.](fit|fdescribe|xit|xdescribe|xtest|xcontext|xspecify)[ \t]*\(/)) {
       at = RSTART + 1; t = substr(c, at, RLENGTH - 1); sub(/[ \t]*\($/, "", t); len = length(t)
       c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
-      label = substr(s, at, len)
-      if (t ~ /^f/) test_marker(M, label, 0, 1, "", focus_ban(label))
-      else test_marker(M, label, nf, 0, label "(\"…\", …) // <why>")
+      js_call(M, substr(s, at, len), nf)
     }
   } else if (lang == "rs") {
     while (match(c, /#\[[ \t]*ignore[ \t]*(=[ \t]*"[^"]*")?[ \t]*\]/)) {
@@ -1389,7 +1418,7 @@ function scan(lang, s, M, cv, tv,   w, t, at, len, rules, why, label, j, k, same
   # A marker without a reason field takes its reason from a comment left on the line.
   same = trailing_comment(lang, w)
   for (k = 1; k <= M["n"]; k++) if (!M[k, "field"]) M[k, "reason"] = same
-  if (tolower(s) ~ test_hint[lang]) {
+  if ((use_parsed && lang == "js") || tolower(s) ~ test_hint[lang]) {
     if (cv == "") { cv = code_view(lang, tolower(s), 0); tv = code_view(lang, tolower(s), 1) }
     scan_tests(lang, cv, s, M, same && trailing_comment(lang, tv))
   }
@@ -1403,6 +1432,7 @@ function isnew(n, ln) {
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 
 FILENAME == ARGV[1] {
+  use_parsed = 0
   t = index($0, "\t")
   path = unquote(substr($0, 1, t - 1))
   lang = removed_lang(path)
@@ -1417,6 +1447,8 @@ FILENAME == ARGV[2] {
 FNR == 1 {
   n = position[FILENAME]; name = substr(FILENAME, 3); ptr = 1; prev = ""; state = ""
   lang = ext_lang(name)
+  # JavaScript and TypeScript that ast-grep parses: its test markers come from ast-grep.
+  parsed = (name ~ /(^|\/)[^\/]+\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/)
   if (lang == "none") lang = shebang_lang($0)
   # A Python file is also held whole, so that the call of a skip is read over the lines that follow.
   split("", buf)
@@ -1451,7 +1483,9 @@ lang == "" { next }
   }
   above = prev
   prev = $0
+  use_parsed = parsed; cur_file = FILENAME; cur_from = at; cur_to = FNR
   if (!fresh || scan(lang, text, M, cv, tv) == 0) next
+  use_parsed = 0
   checked_above = 0
   for (k = 1; k <= M["n"]; k++) {
     reason = M[k, "reason"]
@@ -1483,9 +1517,56 @@ END {
 }
 '
 
+# The test markers of JavaScript and TypeScript, as ast-grep rules for each language it parses them as (LANG): a chain
+# of it, test, describe, suite, context or specify (the awk script tells skips and focus markers apart by its names),
+# a call of fit, fdescribe, xit, xdescribe, xtest, xcontext or xspecify, and a skip whose description gives its
+# reason (Playwright's test.skip(<condition>, "<why>")).
+IFS= read -r -d '' test_marker_rules <<'YAML' || true
+id: chain
+language: LANG
+rule:
+  kind: member_expression
+  regex: '^(it|test|describe|suite|context|specify)(\s*\.\s*[A-Za-z_$][\w$]*)+$'
+  not:
+    inside:
+      kind: member_expression
+      field: object
+---
+id: call
+language: LANG
+rule:
+  kind: identifier
+  regex: '^(fit|fdescribe|xit|xdescribe|xtest|xcontext|xspecify)$'
+  inside:
+    kind: call_expression
+    field: function
+---
+id: described
+language: LANG
+rule:
+  kind: member_expression
+  regex: '\.\s*(skip|fixme)$'
+  inside:
+    kind: call_expression
+    field: function
+    has:
+      field: arguments
+      all:
+        - has:
+            nthChild: 1
+            not:
+              any:
+                - kind: string
+                - kind: template_string
+        - has:
+            nthChild: 2
+            kind: string
+            regex: '[^\s"'']'
+YAML
+
 builtin_suppressions() {
-	local diff removed ranges records path first last n=0 rc=0
-	local -a files=()
+	local diff removed ranges records path first last marks found lang rules="" n=0 rc=0
+	local -a files=() parsed=()
 	local -A position=()
 	parse_base_option suppressions "$@"
 	find_repo
@@ -1506,7 +1587,30 @@ builtin_suppressions() {
 		printf '%s\t%s\t%s\n' "${position[$path]}" "$first" "$last"
 	done <"$records" >"$ranges"
 	[ "$n" -gt 0 ] || finish 0
-	LC_ALL=C awk "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
+	# The test markers of JavaScript and TypeScript come from ast-grep's parser, which tells code from strings,
+	# comments, regex literals, templates and JSX. It runs from / with absolute paths, so that no sgconfig.yml of the
+	# repo applies.
+	tmp_file marks
+	for path in "${files[@]}"; do
+		case ${path##*/} in
+		?*.js | ?*.jsx | ?*.mjs | ?*.cjs | ?*.ts | ?*.tsx | ?*.mts | ?*.cts) parsed+=("$PWD/${path#./}") ;;
+		esac
+	done
+	if [ ${#parsed[@]} -gt 0 ]; then
+		if ! command -v ast-grep >/dev/null; then
+			echo "assay: cannot find ast-grep on the PATH, which reads the test markers of JavaScript and TypeScript" >&2
+			finish 127
+		fi
+		for lang in JavaScript TypeScript Tsx; do
+			rules+="${rules:+$'\n---\n'}${test_marker_rules//LANG/$lang}"
+		done
+		tmp_file found
+		(cd / && ast-grep scan --inline-rules "$rules" --json=stream "${parsed[@]}") >"$found" ||
+			die "ast-grep cannot read the JavaScript and TypeScript files that hold new code"
+		jq -r --arg root "$PWD/" '[(.file | ltrimstr($root)), .range.start.line + 1, .ruleId, (.text | gsub("\\s"; ""))] | @tsv' \
+			"$found" >"$marks" || die "cannot read ast-grep's test markers"
+	fi
+	LC_ALL=C awk -v parsed_marks="$marks" "$suppressions_awk" "$removed" "$ranges" "${files[@]}" || rc=$?
 	case $rc in
 	0 | 1) finish "$rc" ;;
 	*) die "cannot read the files that hold new code (awk exit $rc)" ;;

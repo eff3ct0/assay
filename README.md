@@ -324,15 +324,16 @@ one), each in a form that passes:
   a chain (`describe.only.each`, `test.describe.only`).
 - Scala's include ScalaTest's `ignore("…")`, `ignore should …` (and `must`, `can`, `in`) and `"…" ignore { … }`, and
   munit's options after others (`"…".tag(Slow).ignore`, `"…".tag(Slow).only`) or of `new TestOptions("…")`.
-- Skips and focus markers are code: one in a string or a comment is not read, a block comment, a triple-quoted string
-  or a template literal over several lines included (a heredoc is read as code), nor is a name that only looks like
-  one (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). In JavaScript, templates nest through
-  `${…}`, and a `/` starts a regex literal, blanked as a string, where it starts an operand (after `(`, `,`, `=`, `:`,
-  `[`, `!`, `&`, `|`, `?`, `{`, `}`, `;`, `=>`, a keyword such as `return` or `default`, or the condition of `if`,
-  `while` or `for`). The check reads code with a lexer, not a parser: code written to look like an open comment or
-  template to it hides what follows, in plain sight of a reviewer. A reason given as an argument is any
-  argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call over
-  several lines are read whole; the call is new when the line of its marker is.
+- Skips and focus markers are code: one in a string or a comment is not read, nor is a name that only looks like one
+  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). In JavaScript and TypeScript (`js` `jsx` `mjs`
+  `cjs` `ts` `tsx` `mts` `cts`), ast-grep's parser finds them, so strings, comments, regex literals, templates and
+  JSX are told from code as the language does, and a chain split over lines (`it` / `.only(`) is one marker; the
+  check runs ast-grep from outside the repo, so the repo's own `sgconfig.yml` does not apply, and exits 127 without
+  ast-grep, which every repo's devenv has. Elsewhere, and in `vue` and `svelte` files, a lexer reads them: it follows
+  block comments, triple-quoted strings and templates over several lines (not heredocs), and code written to look
+  like an open comment or string to it hides what follows, in plain sight of a reviewer. A reason given as an argument
+  is any argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call
+  over several lines are read whole; the call is new when the line of its marker is.
   `pytest.importorskip` is no marker: the module it names is its reason. A skip has no rule to name. A focus marker
   never passes on new code, with a comment or without.
 - A test deleted outright, or rewritten to assert less, leaves no marker: that stays with the critic, and with a

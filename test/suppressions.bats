@@ -668,3 +668,48 @@ EOF
 	expected+=$'\nb.test.jsx:1: it.only'
 	[ "$actual" = "$expected" ]
 }
+
+@test "JavaScript and TypeScript markers come from ast-grep's parser, whatever the repo's own ast-grep configuration" {
+	start
+	cat >a.test.ts <<'EOF'
+const tick = "\\" + /`/.source;
+it.only("after a regex after +", () => {});
+const n = mod.default / 2; it.only("a/b", () => {});
+it
+  .skip("split over lines", () => {});
+test.skip(browserName === "webkit", "WebKit lacks the API");
+EOF
+	cat >b.test.jsx <<'EOF'
+render(<Foo a={b}/>); it.only("x/y", () => {});
+const view = <Icon size={16}/>{/*
+  it.only("in a JSX comment", () => {});
+*/};
+EOF
+	printf '%s\n' 'fdescribe("m", () => {});' >c.test.mts
+	printf '%s\n' 'xit("c", () => {});' >d.test.cts
+	# A configuration that ast-grep cannot load: the check does not read it.
+	printf '%s\n' 'ruleDirs: [missing]' >sgconfig.yml
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected='a.test.ts:2: it.only
+a.test.ts:3: it.only
+a.test.ts:4: it.skip
+b.test.jsx:1: it.only
+c.test.mts:1: fdescribe
+d.test.cts:1: xit'
+	[ "$actual" = "$expected" ]
+}
+
+@test "without ast-grep, a change with JavaScript or TypeScript exits 127, and one without needs none" {
+	start
+	echo 'x = 1  # noqa: E501  # a URL' >app.py
+	without=$(path_without ast-grep)
+	PATH=$without sup
+	[ "$status" -eq 0 ]
+	echo 'it.only("a", () => {});' >app.test.ts
+	PATH=$without sup
+	[ "$status" -eq 127 ]
+	[[ $stderr == *"cannot find ast-grep on the PATH"* ]]
+}

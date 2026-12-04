@@ -59,3 +59,11 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
      Recommended next round: `+` and `-` start a regex unless doubled (`++`, `--`), and `* % ~ ^` always; `default`
      only when no `.` precedes it; a `/` right before `>` is no regex start (a self-closing JSX tag).
      This file stays until a critic passes.
+10. Round 3 (orchestrator, relaying p3rkins's «si algun agente necesita preguntarme algo, que haga lo que recomiende»:
+    one more round with its own critic; weigh ast-grep before patching the lexer again; whatever its recheck still
+    finds stays open as documented limits in README and the PR). Decision: JavaScript and TypeScript markers come from
+    ast-grep's parser (`test_marker_rules` in `assay.sh`: a `member_expression` chain, a call of `fit`/`xit` and kin,
+    Playwright's described skip), run from `/` so that the repo's `sgconfig.yml` does not apply; exit 127 without
+    ast-grep. The lexer stays for `vue`/`svelte` and removed lines. Tests: "JavaScript and TypeScript markers come
+    from ast-grep's parser…" and "without ast-grep…" (both fail at a3e6c5b).
+11. Fresh critic, then one recheck; what the recheck still finds goes into README and the PR as documented limits.
