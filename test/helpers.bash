@@ -7,8 +7,10 @@ setup() {
 	T=${BATS_TEST_TMPDIR:?}
 	export HOME=$T/home GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
 	mkdir -p "$HOME"
-	# ASSAY_HITS_LOG and ASSAY_AGENT too: the suite, run on a machine that sets them, writes nothing to its log.
-	unset ASSAY_CONFIG ASSAY_BASE GITHUB_EVENT_PATH assay_tools assay_presets ASSAY_HITS_LOG ASSAY_AGENT DEVENV_STUB_FAIL
+	# ASSAY_HITS_LOG, ASSAY_HITS_ROOTS and ASSAY_AGENT too: the suite, run on a machine that sets them, writes nothing
+	# to its log, and its own logs take every repo.
+	unset ASSAY_CONFIG ASSAY_BASE GITHUB_EVENT_PATH assay_tools assay_presets ASSAY_HITS_LOG ASSAY_HITS_ROOTS ASSAY_AGENT \
+		DEVENV_STUB_FAIL
 	git config --global user.name Test
 	git config --global user.email test@example.com
 	git config --global init.defaultBranch main

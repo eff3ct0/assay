@@ -52,14 +52,15 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   - snapshot metrics consumers, through the JSON and exit codes of `assay measure` and its versioned contract,
     `schema/measure.json` (installed as `share/assay/schema/measure.json` in the Nix package);
   - home-manager configurations, through the package, `homeManagerModules.default` and `lib.rulesCheck`. They rely on
-    the module's options (`programs.assay.enable`, `package`, `rules` with its rule format, the read-only
-    `rulesFile`), the global git hooks it registers in `programs.git.settings`, the `ASSAY_HITS_LOG` it sets and the
-    skills it links into `~/.claude/skills` and OpenCode's skills directory (`/assay-rule`, `/assay-property`); on
+    the module's options (`programs.assay.enable`, `package`, `rules` with its rule format, `hits.roots`, the
+    read-only `rulesFile`), the global git hooks it registers in `programs.git.settings`, the `ASSAY_HITS_LOG` and
+    `ASSAY_HITS_ROOTS` it sets and the skills it links into `~/.claude/skills` and OpenCode's skills directory
+    (`/assay-rule`, `/assay-property`); on
     `assay guard`'s answers in Claude Code's hook JSON (an adapter, such as an OpenCode plugin, builds the same JSON),
     and its exit 1 that fails open; on `assay git-hook`'s exit codes and messages; on
     `lib.rulesCheck { pkgs, rules, assay }` and its examples' fixture; on `assay` re-executing itself through the
     repo's `devenv shell` when `ASSAY_CONFIG` is unset, and its exit 2 naming `docs/adoption.md` in a repo that has not
-    adopted assay; and on the hits log's lines (`ASSAY_HITS_LOG`, `ASSAY_AGENT`).
+    adopted assay; and on the hits log's lines (`ASSAY_HITS_LOG`, `ASSAY_HITS_ROOTS`, `ASSAY_AGENT`).
 
 ## Run
 

@@ -231,3 +231,45 @@ common_fields() {
 		[ "$stderr" = "assay: no-coauthor: A commit names no co-author: remove the Co-Authored-By trailer." ]
 	done
 }
+
+# all_sources: one hit from each source in $T/repo, the main checkout, and from $T/worktree, its linked worktree: a
+# failing `assay check`, a guard denial from an event whose cwd is $T/nogit, outside any repo, and a git hook's
+# rejection.
+all_sources() {
+	(cd "$T/repo" && "$assay" check) || true
+	event=$(jq -nc --arg d "$T/nogit" '{hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: "git clone x"}, cwd: $d}')
+	"$assay" guard --rules "$RULES" <<<"$event" >/dev/null
+	printf 'Fix\n\nCo-Authored-By: A\n' >"$T/msg"
+	(cd "$T/worktree" && "$assay" git-hook --rules "$RULES" commit-msg "$T/msg") 2>/dev/null || true
+}
+
+@test "with ASSAY_HITS_ROOTS, a hit outside every root writes nothing, from every source; inside one, as today" {
+	checkouts
+	example_rules no-clone no-coauthor
+	check fails "exit 1"
+	mkdir "$T/nogit" "$T/projects"
+	ln -s "$T" "$T/link"
+	export ASSAY_HITS_LOG=$T/hits.jsonl ASSAY_AGENT=claude-code
+	# A root that only shares a prefix with the repo's path, an empty entry and a relative one take nothing.
+	export ASSAY_HITS_ROOTS="$T/projects:$T/rep::repo"
+	all_sources
+	[ ! -e "$ASSAY_HITS_LOG" ]
+	# The repo is its main checkout, from the worktree too; outside any repo, the working directory stands for it.
+	export ASSAY_HITS_ROOTS="$T/projects:$T/repo:$T/nogit"
+	all_sources
+	logged 3
+	# A root through a symlink, with a trailing slash, holds everything under it: the lines are today's.
+	export ASSAY_HITS_ROOTS="$T/link/"
+	all_sources
+	logged 6
+	unset ASSAY_HITS_ROOTS
+	all_sources
+	logged 9
+	repo=$(cd "$T/repo" && pwd -P)
+	# shellcheck disable=SC2016 # jq's $variables, not the shell's
+	for n in 1 4 7; do
+		hit "$n" --arg repo "$repo" '.source == "check" and .repo == $repo and .failed == ["fails"]'
+		hit $((n + 1)) '.source == "guard" and .repo == null and .rule == "no-clone"'
+		hit $((n + 2)) --arg repo "$repo" '.source == "git-hook" and .repo == $repo and .rule == "no-coauthor"'
+	done
+}

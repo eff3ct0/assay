@@ -147,7 +147,8 @@ A first-parent commit on a repo's default branch, made by a person rather than a
 
 **Hit**:
 One time a check stopped someone (a guard denial, a git hook rejection, a failing check in `assay check`, a `Stop`
-hook block), recorded when it happens.
+hook block), recorded when it happens, in a repo under the machine's hits roots (`ASSAY_HITS_ROOTS`) when it sets
+them.
 
 ## Dependencies
 
