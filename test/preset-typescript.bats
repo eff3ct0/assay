@@ -160,6 +160,27 @@ typescript_version_2() {
 	done
 }
 
+@test "a package in devDependencies and in peerDependencies is taken by its devDependencies range" {
+	typescript_repo
+	jq '.devDependencies = {"typescript": "^7.0.2"} | .peerDependencies = {"typescript": ">=5"}' package.json \
+		>package.json.next
+	mv package.json.next package.json
+	run --separate-stderr "$assay" preset typescript
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	[[ $output != *"dependency typescript"* ]]
+	jq -e '.devDependencies.typescript == "^7.0.2" and .peerDependencies.typescript == ">=5"' package.json
+	# At another major, the devDependencies range is upgraded, and the peer range left as it is.
+	git clean -fdxq
+	jq '.devDependencies.typescript = "^5.9.3"' package.json >package.json.next
+	mv package.json.next package.json
+	run --separate-stderr "$assay" preset typescript
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	[[ $output == *$'\nupgraded dependency typescript@7\n'* ]]
+	jq -e '.devDependencies.typescript == "^7.0.0" and .peerDependencies.typescript == ">=5"' package.json
+}
+
 @test "typescript in the project's own dependencies at another major is exit 2 before anything is written" {
 	typescript_repo
 	jq '.dependencies = {"typescript": "^5.9.3"}' package.json >package.json.next

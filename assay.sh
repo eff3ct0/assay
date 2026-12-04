@@ -1994,6 +1994,9 @@ plan_dependencies() {
 	project_dependencies "$present"
 	while IFS=$'\t' read -r origin name existing; do
 		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
+		# pnpm: the devDependencies range, which pnpm add -D changes, stands for the package beside a peer or other
+		# range of it.
+		if [ "$manager" = pnpm ] && [ "${sources[$name]:-}" = direct ]; then continue; fi
 		have[$name]=$existing sources[$name]=$origin
 		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes;
 		# pnpm remove would remove a package from the project's own dependencies too.
