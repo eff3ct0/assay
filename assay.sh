@@ -553,10 +553,10 @@ END {
   # A line that starts with |, marked \001 before it: it ends an equation-style statement (`theorem t : ∀ n, … | 0 =>
   # …`). The mark is dropped from a statement that goes on past it, so that `:\n  |a| ≤ b` and `: |a| ≤ b` compare equal.
   gsub(/\n[ \t]*\|/, "\n\001|", out)
-  # A # that starts a line, marked \002 before it: only there can it be one of Lean's commands (#eval, #check, …),
-  # which end a statement. Elsewhere it is a term's, as with a prefix notation over a variable named as a command
-  # (`#time ≤ #t`), indented continuation lines included.
-  gsub(/\n#/, "\n\002#", out)
+  # A # that starts a line, after any indentation, marked \002 before it: only there can it be one of Lean's commands
+  # (#eval, #check, …), which end a statement. Elsewhere it is a term's, as with a prefix notation over a variable
+  # named as a command (`h : #time ≤ #t`).
+  gsub(/\n[ \t]*#/, "\n\002#", out)
   gsub(/[[:space:]]+/, " ", out)
   out = " " out " "
   # The blocks open at each point, each closed by its own end: a namespace names its theorems, a section or a mutual

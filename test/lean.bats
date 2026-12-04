@@ -101,21 +101,27 @@ theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 	[ "$log" = "$first" ]
 }
 
-@test "a sorry, an axiom of the package and native_decide fail the axiom audit, each naming its axiom and theorem, and the module; the sorry fails the build too" {
+# One tree, one lake check: a sorry in a module of its own, which the build fails on; an axiom of the package and
+# native_decide in the reference's, which the build passes, so that only the audit names that module.
+@test "a sorry fails the build and the axiom audit; an axiom of the package and native_decide pass the build and fail the audit; each names its axiom, theorem and module" {
 	lean_repo
-	theorem 'theorem cmp_total (a b : List Nat) : Proofs.Version.cmp a b ≠ .eq ∨ a = b := by sorry'
+	printf '%s\n' 'import Proofs.Version' '' \
+		'theorem cmp_total (a b : List Nat) : Proofs.Version.cmp a b ≠ .eq ∨ a = b := by sorry' >lean/Proofs/Sorry.lean
+	echo 'import Proofs.Sorry' >>lean/Proofs.lean
 	theorem 'axiom everything_holds : ∀ p : Prop, p'
 	theorem 'theorem cmp_lt (a b : List Nat) : Proofs.Version.cmp a b = .lt := everything_holds _'
 	theorem 'theorem cmp_small : Proofs.Version.cmp [1, 9] [1, 10] = .lt := by native_decide'
 	check_lean 1
-	[[ $log == *"warning: Proofs/Version.lean:"*": declaration uses \`sorry\`"* ]]
+	[[ $log == *"warning: Proofs/Sorry.lean:"*": declaration uses \`sorry\`"* ]]
 	has "build: lake build --wfail exit 1"
+	has "- Proofs.Sorry"
+	[[ $log != *"- Proofs.Version"* ]]
 	# One error lists them all, the first on its own line.
 	has "error: Axiom 'sorryAx' is not permitted; it is used by 'cmp_total'"
 	has "Axiom 'everything_holds' is not permitted; it is used by 'cmp_lt'"
 	has "Axiom 'cmp_small._native.native_decide.ax_1_1' is not permitted; it is used by 'cmp_small'"
 	has "axioms: lake check exit 1"
-	[ "${log##*$'\n'}" = "failing module: Proofs.Version" ]
+	[ "${log#*$'\n'failing module: }" = $'Proofs.Sorry\nfailing module: Proofs.Version' ]
 }
 
 @test "the reference changed without regenerating the vectors fails on the stale file, with the command that writes them" {
@@ -423,23 +429,27 @@ LEAN
 	[[ ${lines[2]} == "ok   demo "* ]]
 }
 
-@test "a # command ends a statement only where it starts a line: a variable named as a command under a prefix notation is part of it" {
+@test "a # command ends a statement only where it starts a line, indented or not: a variable named as a command under a prefix notation is part of it" {
 	statements
 	cat >lean/Proofs/Time.lean <<'LEAN'
 prefix:max "#" => List.length
 
 theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h
 
-theorem len_time' (time t : List Nat) (h : #time ≤ #t) :
-    #time ≤ #t := h
+namespace N
+  theorem eqn : ∀ n : Nat, n * 0 = 0
+    | 0 => rfl
+    | _ + 1 => rfl
+
+  #eval let x := 1; x
+end N
 LEAN
 	git add lean
 	git commit --quiet -m time
-	sed -i 's/^theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h$/theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t + 1 := Nat.le_succ_of_le h/; s/^    #time ≤ #t := h$/    #time ≤ #t + 1 := Nat.le_succ_of_le h/' \
+	sed -i 's/^theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h$/theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t + 1 := Nat.le_succ_of_le h/; s/^    | _ + 1 => rfl$/    | _ + 1 => by simp/' \
 		lean/Proofs/Time.lean
 	run --separate-stderr "$assay" check --base HEAD
 	echo "$output"
 	[ "${lines[1]}" = "  statement changed: Proofs.Time.len_time" ]
-	[ "${lines[2]}" = "  statement changed: Proofs.Time.len_time'" ]
-	[[ ${lines[3]} == "ok   demo "* ]]
+	[[ ${lines[2]} == "ok   demo "* ]]
 }

@@ -605,8 +605,8 @@ as text: `theorem <name>` (or `lemma`) up to its first `:=` or `where`, or, for 
 before the next declaration or command), up to its first line that starts with `|`, with comments left out and
 whitespace collapsed, by `<Module>.<name>`, where the name is the one Lean gives it (the namespaces open around it, each
 closed by its own `end`, as are `section` and `mutual` blocks; the module is not repeated when the name already starts
-with it). A command such as `#eval` ends a statement only where it starts a line: elsewhere `#time` is a term, a prefix
-notation `#` over a variable `time`. A new theorem, or a change to a proof alone, is not listed; in an equation-style
+with it). A command such as `#eval` ends a statement only where it starts a line, after any indentation: elsewhere
+`#time` is a term, a prefix notation `#` over a variable `time`. A new theorem, or a change to a proof alone, is not listed; in an equation-style
 theorem whose alternatives hold a `:=` (`have h := …`), a change to the alternatives before it is.
 
 ```
