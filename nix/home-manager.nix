@@ -46,6 +46,8 @@ let
       uncommitted = "bool";
       unpushed = "bool";
       remote = "bool";
+      adopted = "bool";
+      failing = "bool";
     };
   };
   stringField = {
@@ -72,7 +74,10 @@ let
       "agent-branch"
       "agents-md"
     ];
-    stop = [ "unsaved-work" ];
+    stop = [
+      "unsaved-work"
+      "checks-fast"
+    ];
   };
 
   exampleProblems =
@@ -138,6 +143,9 @@ let
     ++ lib.optional (
       rule.on != "command" && rule.fileContent != null
     ) "${where}: only a command rule has a fileContent"
+    ++ lib.optional (
+      rule.timeout != null && !(rule.on == "stop" && rule.match == "checks-fast")
+    ) "${where}: only a checks-fast stop rule has a timeout"
     ++ lib.concatLists (lib.imap1 (exampleProblems rule "deny") rule.deny)
     ++ lib.concatLists (lib.imap1 (exampleProblems rule "allow") rule.allow);
 
@@ -167,7 +175,8 @@ let
       deny = map (normalise rule.on) rule.deny;
       allow = map (normalise rule.on) rule.allow;
     }
-    // lib.optionalAttrs (rule.workspaceRoot != null) { inherit (rule) workspaceRoot; };
+    // lib.optionalAttrs (rule.workspaceRoot != null) { inherit (rule) workspaceRoot; }
+    // lib.optionalAttrs (rule.timeout != null) { inherit (rule) timeout; };
 
   # What --rules reads. It cannot be produced while the list has a problem, whatever asks for it.
   rulesFile =
@@ -209,7 +218,7 @@ let
           For `command`, an ast-grep rule for bash (the value of a rule file's `rule:`), or a rule file's body
           (`rule` with `constraints`, `utils`, `transform`), matched against the command's structure. For `path`, a
           glob or `main-checkout`. For `commit-msg`, a regex in jq's syntax. For `pre-push`,
-          `agent-branch` or `agents-md`. For `stop`, `unsaved-work`.
+          `agent-branch` or `agents-md`. For `stop`, `unsaved-work` or `checks-fast`.
         '';
       };
       message = mkOption {
@@ -248,6 +257,14 @@ let
         description = ''
           A command rule's regex over a file the command names: a match that binds the ast-grep metavariable `$FILE`
           counts only when the file it names holds text matching it (`gh pr create --body-file`).
+        '';
+      };
+      timeout = mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        description = ''
+          A `checks-fast` stop rule's limit, in seconds, on `assay check --fast` through the repo's devenv; a run over
+          it lets the turn end, with a line on stderr. Unset, 30.
         '';
       };
       deny = mkOption {

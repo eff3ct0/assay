@@ -225,4 +225,24 @@ in
       }
     ];
   }
+  {
+    name = "fast-checks";
+    on = "stop";
+    match = "checks-fast";
+    message = "A fast check fails on your uncommitted edits: fix them before you stop.";
+    note = "Why: the turn would end with the change broken.\nFix: rerun the failing checks and fix what they report.\nNot a fix: committing the edits to get past the rule.";
+    deny = [
+      {
+        adopted = true;
+        failing = true;
+      }
+    ];
+    allow = [
+      {
+        adopted = true;
+        uncommitted = true;
+      }
+      { failing = true; }
+    ];
+  }
 ]

@@ -57,7 +57,9 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     `ASSAY_HITS_ROOTS` it sets and the skills it links into `~/.claude/skills` and OpenCode's skills directory
     (`/assay-rule`, `/assay-property`); on
     `assay guard`'s answers in Claude Code's hook JSON (an adapter, such as an OpenCode plugin, builds the same JSON),
-    and its exit 1 that fails open; on `assay git-hook`'s exit codes and messages; on
+    and its exit 1 that fails open; on a `checks-fast` stop rule running `assay check --fast` through each adopted
+    repo's devenv, under the rule's `timeout`, and reading that output's `FAIL` lines and rerun command; on
+    `assay git-hook`'s exit codes and messages; on
     `lib.rulesCheck { pkgs, rules, assay }` and its examples' fixture; on `assay` re-executing itself through the
     repo's `devenv shell` when `ASSAY_CONFIG` is unset, and its exit 2 naming `docs/adoption.md` in a repo that has not
     adopted assay; and on the hits log's lines (`ASSAY_HITS_LOG`, `ASSAY_HITS_ROOTS`, `ASSAY_AGENT`).
@@ -105,9 +107,11 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   stub and the sections of other files that hold a tool's configuration in `test/preset-python.bats`, Scala's preset
   and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
   comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
-  `test/guard.bats`, the git hooks in `test/git-hook.bats`, and the check builder's script in `test/rules-check.bats`.
+  `test/guard.bats` (`checks-fast` through the `devenv` stub), the git hooks in `test/git-hook.bats`, and the check
+  builder's script in `test/rules-check.bats`.
   The last three use `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
-  of `test/rules/example.nix`. Each built-in check that is assay's own code has a file of its own
+  of `test/rules/example.nix`; the check builder's script brings its own stand-in for devenv for `checks-fast`. Each
+  built-in check that is assay's own code has a file of its own
   (`test/agents-md.bats`, `test/ast-grep.bats`, `test/commit-trailers.bats`, `test/gitleaks.bats`,
   `test/suppressions.bats`, `test/findings.bats`, with real qlty and radarlint over `test/fixtures/findings/`,
   `test/tla.bats`, with real TLC, and `test/lean.bats`, with real Lean over the bash fixture `test/fixtures/lean/`,

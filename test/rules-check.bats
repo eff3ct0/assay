@@ -31,8 +31,9 @@ edited() {
 	[ "$oks" -eq "$examples" ]
 	[[ $output == *'ok   no-clone deny 1: cd x && git clone y'* ]]
 	[[ $output == *'ok   save-work allow 2: {"unpushed":true,"remote":false}'* ]]
+	[[ $output == *'ok   fast-checks deny 1: {"adopted":true,"failing":true}'* ]]
 	last=$(tail -n 1 <<<"$output")
-	[ "$last" = "rules check: 9 rules, 29 examples, all as expected" ]
+	[ "$last" = "rules check: 10 rules, 32 examples, all as expected" ]
 }
 
 @test "workspaceRoot scopes both path and command examples to physical main checkouts" {
@@ -57,7 +58,7 @@ edited() {
 	[ "$status" -eq 1 ]
 	[[ $output == *'FAIL no-clone allow 3: git clone z: denied: Get repos and worktrees through the workspace tool'* ]]
 	last=$(tail -n 1 <<<"$output")
-	[ "$last" = "rules check: 9 rules, 30 examples, 1 not as expected" ]
+	[ "$last" = "rules check: 10 rules, 33 examples, 1 not as expected" ]
 }
 
 @test "a deny example that passes fails the check, for each kind of rule" {
@@ -69,7 +70,8 @@ edited() {
     | (.rules[] | select(.name == "pr-attribution") | .deny) += [{command: "gh pr create --body-file b.md", files: {"b.md": "Fix\n"}}]
     | (.rules[] | select(.name == "agent-branch") | .deny) += [{ref: "refs/heads/agent/y"}]
     | (.rules[] | select(.name == "agents-md-shape") | .deny) += [{files: {"CLAUDE.md": "@AGENTS.md\n"}}]
-    | (.rules[] | select(.name == "save-work") | .deny) += [{unpushed: true, remote: false}]'
+    | (.rules[] | select(.name == "save-work") | .deny) += [{unpushed: true, remote: false}]
+    | (.rules[] | select(.name == "fast-checks") | .deny) += [{adopted: true, uncommitted: true}, {failing: true}]'
 	check_rules "$T/rules.json"
 	[ "$status" -eq 1 ]
 	[[ $output == *'FAIL no-coauthor deny 2: Fix\n: passes'* ]]
@@ -79,8 +81,10 @@ edited() {
 	[[ $output == *'FAIL agent-branch deny 2: refs/heads/agent/y: passes'* ]]
 	[[ $output == *'FAIL agents-md-shape deny 2: {"files":{"CLAUDE.md":"@AGENTS.md\n"}}: passes'* ]]
 	[[ $output == *'FAIL save-work deny 3: {"unpushed":true,"remote":false}: passes'* ]]
+	[[ $output == *'FAIL fast-checks deny 2: {"adopted":true,"uncommitted":true}: passes'* ]]
+	[[ $output == *'FAIL fast-checks deny 3: {"failing":true}: passes'* ]]
 	last=$(tail -n 1 <<<"$output")
-	[ "$last" = "rules check: 9 rules, 36 examples, 7 not as expected" ]
+	[ "$last" = "rules check: 10 rules, 41 examples, 9 not as expected" ]
 }
 
 @test "a pre-push example's files land over a tree with the shape, and null removes one" {
@@ -89,6 +93,18 @@ edited() {
     | .rules[0].allow = [{}, {ref: "refs/heads/main"}, {files: {"src/main.rs": "fn main() {}\n"}}]'
 	check_rules "$T/rules.json"
 	[ "$status" -eq 0 ]
+}
+
+@test "a stop example's adoption counts as pushed, in every example, and its failing file is uncommitted" {
+	cd "$T"
+	edited '.rules |= map(select(.on == "stop"))
+    | (.rules[] | select(.name == "save-work") | .allow) += [{adopted: true}, {adopted: true}, {adopted: true, remote: false}]
+    | (.rules[] | select(.name == "save-work") | .deny) += [{failing: true}, {adopted: true, unpushed: true}]
+    | (.rules[] | select(.name == "fast-checks") | .deny) += [{adopted: true, failing: true, remote: false}]'
+	check_rules "$T/rules.json"
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[[ $output == *'rules check: 2 rules, 13 examples, all as expected'* ]]
 }
 
 @test "agents' rules run with ASSAY_AGENT set, everyone's without it" {
@@ -117,6 +133,7 @@ edited() {
 		'{"version": 1, "rules": [{"name": "a", "on": "commit-msg", "match": "x", "message": "m", "deny": [], "allow": [{"message": "y"}]}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "commit-msg", "match": "x", "message": "m", "deny": [{"command": "x"}], "allow": [{"message": "y"}]}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "unsaved-work", "message": "m", "deny": [{"uncommitted": "yes"}], "allow": [{}]}]}' \
+		'{"version": 1, "rules": [{"name": "a", "on": "stop", "match": "checks-fast", "message": "m", "deny": [{"failing": 1}], "allow": [{}]}]}' \
 		'{"version": 1, "rules": [{"name": "a", "on": "path", "match": "*", "message": "m", "deny": ["x"], "allow": [{"path": "y"}]}]}' \
 		'{"version": 2, "rules": []}' 'nope'; do
 		printf '%s\n' "$bad" >"$T/rules.json"
