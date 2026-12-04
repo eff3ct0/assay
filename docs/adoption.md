@@ -34,13 +34,17 @@ setup actions in CI. Two sources drift, and then CI and the agent check with dif
 ### Tool configuration
 
 The repo's own tool configuration stays the source; assay injects none at run time. The adoption runs `assay preset`,
-which adds the presets' development dependencies the project lacks with its own package manager (`uv add --dev` for
-Python), writes the presets' files the repo lacks, keeps the ones it has and shows each against the preset (exit 1 when
+which sets the presets' package manager settings the manifest lacks (for Python, uv's seven-day
+[release-age cooldown](../README.md#python-and-uvs-release-age-cooldown), then `uv lock`), adds the presets' development
+dependencies the project lacks with its own package manager (`uv add --dev` for Python), writes the presets' files the repo lacks, keeps the ones it has and shows each against the preset (exit 1 when
 they differ), and records the versions it took in `.assay-preset.json`, which is committed. A tool the repo configures
 in a section of another file (`[tool.ruff]` in `pyproject.toml`, say) keeps that section, and the preset's file is
 shown in its place. The adoption then extends each kept file or section by hand to hold what the preset holds, keeping
 the repo's own settings; what the tree cannot meet yet is debt, held as below. The built-in `preset` check fails
-while an enabled language whose preset applies is missing from the record.
+while an enabled language whose preset applies is missing from the record. A Python requirement whose lower bound is a
+release younger than seven days cannot lock under the cooldown: `assay preset` then exits 2 with uv's message and
+`pyproject.toml` as it was; lower the bound, let the package through with `exclude-newer-package`, or adopt a week
+later.
 
 ### CI
 

@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# A stand-in for uv in the CLI's tests: `uv add --dev <spec>...` and `uv remove --dev <name>...` append a line to
-# UV_STUB_CALLS (its arguments), then edit pyproject.toml's [dependency-groups] dev the way uv writes it, one spec per
-# line: add appends each spec, replacing a line of the same name; remove deletes the lines of each name. Names are
-# compared as written. With UV_STUB_FAIL set, it fails as a resolution does: exit 1, with a message, changing nothing.
+# A stand-in for uv in the CLI's tests: `uv add --dev <spec>...`, `uv remove --dev <name>...` and `uv lock` append a
+# line to UV_STUB_CALLS (their arguments). add and remove then edit pyproject.toml's [dependency-groups] dev the way uv
+# writes it, one spec per line: add appends each spec, replacing a line of the same name; remove deletes the lines of
+# each name. Names are compared as written. lock changes nothing. With UV_STUB_FAIL set to a command (add, remove or
+# lock), that command fails as a resolution does: exit 1, with a message, changing nothing; set to anything else, every
+# command does.
 set -euo pipefail
 
 echo "$*" >>"${UV_STUB_CALLS:?}"
-if [ $# -lt 3 ] || [ "$2" != --dev ] || { [ "$1" != add ] && [ "$1" != remove ]; }; then
+if [ "$*" != lock ] && { [ $# -lt 3 ] || [ "$2" != --dev ] || { [ "$1" != add ] && [ "$1" != remove ]; }; }; then
 	echo "uv stub: unexpected arguments: $*" >&2
 	exit 64
 fi
-if [ -n "${UV_STUB_FAIL:-}" ]; then
+fail=${UV_STUB_FAIL:-}
+if [ -n "$fail" ] && { [ "$fail" = "$1" ] || ! [[ $fail =~ ^(add|remove|lock)$ ]]; }; then
 	echo "error: No solution found when resolving dependencies" >&2
 	exit 1
 fi
+[ "$1" != lock ] || exit 0
 command=$1
 shift 2
 [ -f pyproject.toml ] || {

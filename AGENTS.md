@@ -40,7 +40,8 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     the `statement changed:` lines of `assay check`'s header and the `statements_changed` key of `assay new-code`'s
     JSON, the `ast-grep` check's opt-in (`sgconfig.yml`) and its placeholder marker, the `.qlty/` that
     `assay findings` writes and excludes through `.git/info/exclude`, the presets `assay preset` writes into them and
-    merges later versions of, the development dependencies it adds with the project's package manager (uv), the record
+    merges later versions of, the development dependencies it adds with the project's package manager (uv), the
+    settings it sets in their manifest (Python's `[tool.uv]` `exclude-newer` cooldown, then `uv lock`), the record
     `.assay-preset.json`, and the output and exit codes of `assay check` (`--list` marking fast and off checks),
     `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
     The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
@@ -104,7 +105,8 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   `uv` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log
   in `test/hits.bats`, and `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
   (with a synthetic later version of bash's preset), Python's preset, its development dependencies through the `uv`
-  stub and the sections of other files that hold a tool's configuration in `test/preset-python.bats`, Scala's preset
+  stub, the sections of other files that hold a tool's configuration and its settings in `pyproject.toml` (uv's
+  cooldown) in `test/preset-python.bats`, Scala's preset
   and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
   comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
   `test/guard.bats` (`checks-fast` through the `devenv` stub), the git hooks in `test/git-hook.bats`, and the check
@@ -135,7 +137,8 @@ GitHub issues: read it, and the specifications it links, before changing behavio
 - `nix develop -c bats test/devenv`: the devenv module in throwaway repos that import a `git+file:` copy of this working
   tree, and assay's own adoption, through the `devenv` on the PATH (2.4.0 or later); the Nix and bash fixtures of the
   default checks in `test/devenv/defaults.bats`, bash's built by `assay preset bash`; Python's fixture in
-  `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`; the configured uv sync skipped
+  `test/devenv/python.bats`, built with `uv init --lib` and `assay preset python`, with the cooldown shown at work on a
+  local index; the configured uv sync skipped
   until `pyproject.toml` exists in `test/devenv/uv-sync.bats`; a rule pack and `assay rule new` in
   `test/devenv/rules.bats`; the `tla` check off and turned on in `test/devenv/tla.bats`; the `lean` check off and
   turned on, the bash fixture passing `assay check` with `lean` and `bats`, and an older Lean, in

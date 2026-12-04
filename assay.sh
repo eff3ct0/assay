@@ -1733,6 +1733,10 @@ apply_preset() {
 			preset_todo+=("$todo preset $from, >>>>>>> $lang's preset $to)")
 		fi
 	done <"$files"
+	if [ -n "${settings_lines[$lang]:-}" ]; then
+		mapfile -t -O "${#preset_lines[@]}" preset_lines <<<"${settings_lines[$lang]%$'\n'}"
+		changed=1
+	fi
 	if [ -n "${plan_lines[$lang]:-}" ]; then
 		mapfile -t -O "${#preset_lines[@]}" preset_lines <<<"${plan_lines[$lang]}"
 		changed=1
@@ -1767,19 +1771,22 @@ preset_span() {
 # "when <check> is on" for one that only that check needs; a line starting with # is a comment. `assay preset` adds
 # them to the project's manifest and lockfile with that package manager, never by editing a file itself.
 
-# preset_manager <language>: sets the manager (empty for languages without managed dependencies) and its manifest
-# and initialization command.
+# preset_manager <language>: sets the manager (empty for languages without managed dependencies), its manifest,
+# initialization command, and the file at the root it reads its settings from in place of the manifest's table
+# (uv reads uv.toml in place of pyproject.toml's [tool.uv]), with that table's path as JSON.
 manager=
 manifest=
 manager_init=
+manager_config=
+manager_table=
 preset_manager() {
 	case $1 in
 	python) manager=uv ;;
 	*) manager= ;;
 	esac
 	case $manager in
-	uv) manifest=pyproject.toml manager_init="uv init" ;;
-	*) manifest='' manager_init='' ;;
+	uv) manifest=pyproject.toml manager_init="uv init" manager_config=uv.toml manager_table='["tool","uv"]' ;;
+	*) manifest='' manager_init='' manager_config='' manager_table='' ;;
 	esac
 }
 
@@ -1984,6 +1991,172 @@ run_manager() {
 	die "${argv[*]} failed (exit $rc)"
 }
 
+# Settings. A version of a language's preset may set keys in the project's manifest, in
+# preset/<language>/<version>.manifest.toml: a TOML fragment whose every value that is not a table is one setting
+# (Python's: [tool.uv] exclude-newer, the release-age cooldown). `assay preset` merges each one three ways: the base is
+# the recorded version's value, theirs the pinned one's, ours the manifest's. A key the repo lacks, or holds at the
+# base's value, is set; one the repo set otherwise is kept and shown; one a later version drops stays.
+
+# read_settings <language> <version> <out>: the settings a version's fragment holds, one compact JSON object per line,
+# {"path": [<key>...], "value": <value>}. Nothing when the version has no fragment.
+read_settings() {
+	local file=$presets/$1/$2.manifest.toml json
+	: >"$3"
+	[ -f "$file" ] || return 0
+	toml_json json "$file"
+	jq -c 'def leaves($p): to_entries[] | ($p + [.key]) as $q
+		| if (.value | type) == "object" then .value | leaves($q) else {path: $q, value} end; leaves([])' \
+		<<<"$json" >"$3" || die "cannot read $file"
+}
+
+# What plan_settings found to do for each language, one tab-separated line per setting: set or kept, the key's path
+# and value as JSON, its table's header line and its own line as TOML, and the repo's line for a kept one (empty when
+# it has none); and the lines `assay preset` prints for them.
+declare -A settings_plan=() settings_lines=()
+# toml_key_jq: jq's key, a TOML key as TOML writes it: bare, or quoted.
+toml_key_jq='def key: if test("^[A-Za-z0-9_-]+$") then . else tojson end;'
+# shellcheck disable=SC2016 # jq's $variables, not the shell's
+settings_jq=$toml_key_jq'
+def line($k; $v): ($k | key) + " = " + ($v | tojson);
+inputs as $t
+| (first($base[] | select(.path == $t.path)) // null) as $b
+| (try ($m | getpath($t.path)) catch null) as $ours
+| if ($b != null and $b.value == $t.value) or $ours == $t.value then empty
+  elif ($b == null and $ours == null) or ($b != null and $ours == $b.value) then "set"
+  else "kept" end
+| [., ($t.path | tojson), ($t.value | tojson), "[" + ($t.path[:-1] | map(key) | join(".")) + "]",
+   line($t.path[-1]; $t.value), if $ours == null then "" else line($t.path[-1]; $ours) end]
+| join("\t")'
+
+# plan_settings <language>: what the settings of the language's pinned preset change in the project's manifest,
+# worked out before anything is written. Nothing when the recorded version is the pinned one. When the manager reads
+# its settings from its own file (uv.toml), that file stands for the manifest's table, and every setting it lacks is to
+# set there by hand. Dies when one is to be written and the package manager, which then locks the project, is missing.
+plan_settings() {
+	local lang=$1 theirs base json config
+	preset_manager "$lang"
+	[ -n "$manager" ] || return 0
+	preset_span "$lang"
+	[ "$span_from" != "$span_to" ] || return 0
+	tmp_file theirs
+	tmp_file base
+	read_settings "$lang" "$span_to" "$theirs"
+	[ -s "$theirs" ] || return 0
+	: >"$base"
+	if [ -n "$span_from" ]; then read_settings "$lang" "$span_from" "$base"; fi
+	if absent "$manager_config"; then
+		toml_json json "$manifest"
+	else
+		toml_json config "$manager_config"
+		json=$(jq -n --argjson c "$config" --argjson t "$manager_table" 'null | setpath($t; $c)') ||
+			die "cannot read $manager_config"
+	fi
+	settings_plan[$lang]=$(jq -n -r --argjson m "$json" --slurpfile base "$base" "$settings_jq" "$theirs") ||
+		die "cannot compare $manifest with $lang's preset $span_to"
+	if [[ $'\n'${settings_plan[$lang]} == *$'\nset\t'* ]] && absent "$manager_config" &&
+		! PATH=$caller_path command -v "$manager" >/dev/null; then
+		die "cannot find $manager on the PATH, which locks the project with the settings $lang's preset puts in" \
+			"$manifest: turn on languages.$lang.$manager.enable in devenv.nix"
+	fi
+}
+
+# setting_shown <target> <todo> <ours> <table> <line>: a setting left for a person: its line of output, the repo's
+# line (when it has one) and the preset's, and what is left to do.
+setting_shown() {
+	settings_lines[$lang]+="kept $1"$'\n'
+	preset_shown+=$'\n'"--- $1, kept, against $lang's preset $span_to (the + lines are the preset's)"$'\n'
+	if [ -n "$3" ]; then preset_shown+="-$3"$'\n'; fi
+	preset_shown+="+$4"$'\n'"+$5"$'\n'
+	preset_todo+=("$2")
+}
+
+# write_setting <table> <line> <path> <value>: the line in place of the key's own line when the manifest's table holds
+# the key, under the table's header line when the table lacks it, or with the table at the manifest's end when the
+# manifest has none of it, or has it only through the headers of its subtables ([tool.uv.sources], [[tool.uv.index]]).
+# Returns 1, leaving the manifest as it was, unless the manifest then reads as before with that one key set.
+write_setting() {
+	local before after next mode children out
+	local -a found
+	tmp_file next
+	toml_json before "$manifest"
+	# The mode, then for a table with no such key the table's own keys, as TOML writes them.
+	out=$(jq -r --argjson p "$3" "$toml_key_jq"'
+		(try getpath($p[:-1]) catch 0) as $t
+		| if $t == null then "append"
+		  elif (try getpath($p) catch null) != null then "replace"
+		  elif ($t | type) == "object" then "insert", ($t | keys_unsorted[] | key)
+		  else "insert" end' <<<"$before") || die "cannot read $manifest"
+	mapfile -t found <<<"$out"
+	mode=${found[0]}
+	children=$(printf '%s\n' "${found[@]:1}")
+	# Lines compare without their blanks, and a header line without its comment; a line written takes the CRLF ending
+	# of the line it goes beside. The values go through the environment, where awk leaves their backslashes alone.
+	table=$1 line=$2 key="${2%% = *}=" mode=$mode children=$children awk '
+		BEGIN {
+			table = ENVIRON["table"]; line = ENVIRON["line"]; key = ENVIRON["key"]; mode = ENVIRON["mode"]
+			n = split(ENVIRON["children"], kids, "\n"); body = substr(table, 2, length(table) - 2)
+		}
+		{ h = $0; gsub(/[ \t\r]/, "", h); cr = $0 ~ /\r$/ ? "\r" : "" }
+		h ~ /^\[/ {
+			sub(/#.*/, "", h); inside = (h == table); s = h; sub(/^\[\[?/, "", s)
+			for (i = 1; i <= n; i++) {
+				if (index(s, body "." kids[i]) == 1 && substr(s, length(body) + length(kids[i]) + 2, 1) ~ /[.\]]/) seen[i] = 1
+			}
+		}
+		!done && inside && mode == "insert" && h == table { print; print line cr; done = 1; next }
+		!done && inside && mode == "replace" && index(h, key) == 1 { print line cr; done = 1; next }
+		{ print }
+		END {
+			# A table that only its subtables declare takes a header of its own after them.
+			if (mode == "insert" && !done && n > 0) {
+				for (i = 1; i <= n; i++) if (!seen[i]) exit
+				mode = "append"
+			}
+			if (mode == "append") { print ""; print table; print line }
+		}' "$manifest" >"$next" || die "cannot read $manifest"
+	after=$(yq -p toml -o json . "$next" 2>/dev/null) || return 1
+	jq -e -n --argjson b "$before" --argjson a "$after" --argjson p "$3" --argjson v "$4" \
+		'($b | setpath($p; $v)) == $a' >/dev/null || return 1
+	cat -- "$next" >"$manifest" || die "cannot write $manifest"
+}
+
+# apply_settings <language>: the settings plan_settings found, from the repo root. Each one to set is written into the
+# manifest; when one was, the package manager locks the project with them (uv lock), and its failing puts the manifest
+# back as it was and exits 2 with its output. One the repo sets otherwise, one assay cannot write, and every one while
+# the manager reads its own file (uv.toml), is shown for a person to set by hand.
+apply_settings() {
+	local lang=$1 action path value table line ours backup log written='' rc=0 key todo
+	[ -n "${settings_plan[$lang]:-}" ] || return 0
+	preset_manager "$lang"
+	preset_span "$lang"
+	tmp_file backup
+	cat -- "$manifest" >"$backup" || die "cannot read $manifest"
+	while IFS=$'\t' read -r action path value table line ours; do
+		key="$manifest $table ${line%% = *}"
+		if ! absent "$manager_config"; then
+			todo="$manager_config holds $manager's settings, which it reads in place of $manifest's $table: set the + lines"
+			setting_shown "$manager_config" "$todo above in it by hand, in its own syntax" "$ours" "$table" "$line"
+		elif [ "$action" = kept ]; then
+			todo="$key differs from $lang's preset $span_to: set it by hand to the preset's (the + line above), or keep"
+			setting_shown "$key" "$todo the repo's" "$ours" "$table" "$line"
+		elif write_setting "$table" "$line" "$path" "$value"; then
+			settings_lines[$lang]+="set $key = ${line#* = }"$'\n'
+			written=1
+		else
+			todo="assay cannot write $line into $manifest $table, as it writes only under the table's own header line:"
+			setting_shown "$manifest $table" "$todo set it by hand" "" "$table" "$line"
+		fi
+	done <<<"${settings_plan[$lang]}"
+	[ -n "$written" ] || return 0
+	tmp_file log
+	PATH=$caller_path "$manager" lock </dev/null >"$log" 2>&1 || rc=$?
+	[ "$rc" -ne 0 ] || return 0
+	cat -- "$log" >&2
+	cat -- "$backup" >"$manifest" || die "cannot put $manifest back"
+	die "$manager lock failed (exit $rc) with the settings $lang's preset $span_to sets in $manifest, so assay put it back" \
+		"as it was: make the project lock with them, as $manager's output says, and retry assay preset"
+}
+
 # write_record: recorded into the record, its keys sorted, as jq prints it (which is how oxfmt formats JSON).
 write_record() {
 	local lang json
@@ -1994,9 +2167,10 @@ write_record() {
 }
 
 # assay preset [<language>...]: the pinned preset of each language named, or of every enabled language whose preset
-# applies, into the repo: its development dependencies (apply_dependencies), then its files (apply_preset), then the
-# versions taken into the record. Exits 0 when everything applied, 1 on a conflict or on a kept file or section that
-# differs from the preset.
+# applies, into the repo: its settings in the manifest (apply_settings), its development dependencies
+# (apply_dependencies), then its files (apply_preset), then the versions taken into the record. Exits 0 when everything
+# applied, 1 on a conflict, on a kept file or section that differs from the preset, or on a setting left to set by
+# hand.
 cmd_preset() {
 	local arg lang d
 	local -a langs=() known=()
@@ -2041,12 +2215,16 @@ cmd_preset() {
 		finish 0
 	fi
 	# Plan before writing: a missing manager or manifest, or a missing scalafmt, leaves the repo untouched. Execution is
-	# not transactional.
-	for lang in "${langs[@]}"; do plan_dependencies "$lang"; done
+	# not transactional. Settings come first, so that the dependencies resolve under them.
+	for lang in "${langs[@]}"; do
+		plan_dependencies "$lang"
+		plan_settings "$lang"
+	done
 	for lang in "${langs[@]}"; do
 		if [ "$lang" = scala ]; then read_scalafmt; fi
 	done
 	for lang in "${langs[@]}"; do
+		apply_settings "$lang"
 		apply_dependencies "$lang"
 		apply_preset "$lang"
 	done

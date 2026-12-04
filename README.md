@@ -160,8 +160,9 @@ The machine-level subcommands, [`guard` and `git-hook`](#on-a-machine-the-guard-
 assay preset [<language>...]    write the languages' presets into the repo, or merge newer versions in
 ```
 
-A language's **preset** is the configuration files and development dependencies its default checks need in a repo
-(bash's has no dependency). assay holds every version of each, under [`preset/`](preset/README.md); `assay preset`
+A language's **preset** is the configuration files, development dependencies and package manager settings its default
+checks need in a repo (bash's has no dependency; Python's sets uv's
+[release-age cooldown](#python-and-uvs-release-age-cooldown)). assay holds every version of each, under [`preset/`](preset/README.md); `assay preset`
 writes the version the repo pins (the highest) into the repo, which owns the files from then on, and merges later
 versions in. assay injects no configuration at run time.
 
@@ -169,7 +170,13 @@ versions in. assay injects no configuration at run time.
   repo tracks a shell script, as `shfmt -f` finds them; Python's once `pyproject.toml` is at the root (tracked, or
   untracked and not ignored); Scala's once `build.sbt` is, the same way. Nix has no preset. A language named is taken
   as given; one assay has no preset for is exit 2.
-- Development dependencies come first, with the project's own package manager, so that they land in its manifest and
+- Settings come first: the keys a version sets in the project's manifest (Python: `exclude-newer = "7 days"` under
+  `pyproject.toml`'s `[tool.uv]`). A key the manifest lacks, or holds at the recorded version's value, is set on a line
+  of its own, then the package manager locks the project with it (`uv lock`), so that the dependencies resolve under it;
+  its failing puts the manifest back and exits 2 with its output. A key the repo holds at another value is kept and
+  shown, as is one assay cannot place (a table written with dotted keys) and, when the repo has a `uv.toml`, which uv
+  reads in place of `[tool.uv]`, one that file lacks: exit 1, once.
+- Development dependencies come next, with the project's own package manager, so that they land in its manifest and
   lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`). A dependency the project lacks is added; one whose
   spec the preset changed since the recorded version is upgraded (added again with the new spec); one the preset
   dropped since then is removed, when the project still has it. A dependency only one check needs (Python's
@@ -198,11 +205,12 @@ versions in. assay injects no configuration at run time.
   resolved, or a kept file once extended, is not merged again. A record newer than the pinned preset, or naming a
   version assay lacks, is exit 2; languages it records that assay does not know are kept.
 - Output, on stdout: one line per file or section, `wrote`, `merged`, `conflict` or `kept` and its path; one per
+  setting (`set pyproject.toml [tool.uv] exclude-newer = "7 days"`, or `kept` and where); one per
   dependency (`added dependency <spec>`, `upgraded dependency <spec>` or `removed dependency <name>`); and one for
   the record when it changed (a language with nothing to do says `<language>'s preset <version>: up to date`); then the kept
   files' differences and what is left to do.
-- Exit codes: `0` everything applied, `1` a conflict, a kept file that differs from the preset or a kept section,
-  `2` it could not run.
+- Exit codes: `0` everything applied, `1` a conflict, a kept file that differs from the preset, a kept section or a
+  setting left to set by hand, `2` it could not run.
 
 ```sh
 $ assay preset
@@ -517,6 +525,34 @@ no severity threshold.
   advisory IDs, summary and fixed versions (when known). Move to a fixed version or leave the dependency out of the change; an
   advisory that does not apply goes in the repo's `osv-scanner.toml`, with its reason.
 - It needs the network (the OSV API), so the check runs in the full run only; osv-scanner failing is exit 2.
+
+### Python and uv's release-age cooldown
+
+Python's preset sets a release-age cooldown in `pyproject.toml`: uv resolves no version published less than seven days
+ago. The advisory check catches known vulnerabilities; the cooldown keeps out a release too new to have any, such as a
+malicious one, or a package registered under a name agents tend to invent, which agents add by name. Eight of ten well-known
+attacks had windows shorter than a week ([Nesbitt](https://nesbitt.io/2026/03/04/package-managers-need-to-cool-down)).
+
+```toml
+[tool.uv]
+exclude-newer = "7 days"
+```
+
+- uv 0.9.17 or later reads a duration there; the devenv's uv does. `uv.lock` records it as a span
+  (`exclude-newer-span = "P7D"`), with no date, so the lockfile holds from one day to the next.
+- When the cooldown filters out a version a requirement needs, uv fails and says so, naming the cutoff and
+  `exclude-newer-package`.
+- A package that must come in sooner gets its own cutoff, or `false` for none: the repo's own internal packages, and an
+  urgent security fix, until it is seven days old:
+
+  ```toml
+  [tool.uv]
+  exclude-newer = "7 days"
+  exclude-newer-package = { our-internal-package = false, urllib3 = "1 day" }
+  ```
+
+- A repo that sets another cooldown keeps it: `assay preset` shows the preset's next to it once (exit 1), and the
+  record keeps it from asking again.
 
 ## Properties, and the `tla` and `lean` checks
 
