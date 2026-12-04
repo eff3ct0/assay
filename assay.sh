@@ -37,6 +37,7 @@ usage: assay check [--fast] [--base <rev>] [<check>...]    run the repo's checks
        assay builtin suppressions [--base <rev>]
        assay builtin findings [--base <rev>]
        assay builtin tla
+       assay builtin lean
        assay builtin osv-scanner [--base <rev>] <lockfile>...  the advisory comparison, shared by language checks
        assay findings [--base <rev>] [--sarif]             the analyzer's findings on the change
        assay measure                                       the tree's snapshot metrics, as JSON
@@ -526,14 +527,130 @@ renames_json() {
 	done <"$list" | jq -R -s 'split("\u0000") | .[:-1] as $f | reduce range(0; $f | length; 2) as $i ({}; .[$f[$i]] = $f[$i + 1])'
 }
 
+# A theorem's statement is part of the contract of a Lean proof: a change that edits the statement of a theorem in
+# lean/ that exists at the base, or removes that theorem, is reported (`assay check`'s header, `assay new-code`'s
+# JSON), and fails nothing. A statement is compared as text: a module's `theorem <name>` (or `lemma`) up to its first
+# `:=` or `where`; with no `:=` before the next declaration (or `where`), an equation-style theorem, up to its first
+# line that starts with `|`. Comments are left out and whitespace collapsed, and the theorem goes by the name Lean
+# gives it (the namespaces open around it; a `section` or `mutual` block names none), after its module unless the name
+# already starts with it. A new theorem, or a change to a proof alone, is not reported; a change to the alternatives of
+# an equation-style theorem before a `:=` of theirs (`have h := …`) is.
+
+# Prints "<module>.<name>\t<statement>" for each theorem in a Lean file, its module in the variable module.
+IFS= read -r -d '' statements_awk <<'AWK' || true
+{ text = text $0 "\n" }
+END {
+  # Comments out: nested block comments /- ... -/ (doc comments too) and line comments.
+  out = ""; depth = 0; n = length(text)
+  for (i = 1; i <= n; i++) {
+    two = substr(text, i, 2)
+    if (two == "/-") { depth++; i++; continue }
+    if (depth > 0 && two == "-/") { depth--; i++; continue }
+    if (depth > 0) continue
+    if (two == "--") { while (i <= n && substr(text, i, 1) != "\n") i++; out = out "\n"; continue }
+    out = out substr(text, i, 1)
+  }
+  # A line that starts with |, marked \001 before it: it ends an equation-style statement (`theorem t : ∀ n, … | 0 =>
+  # …`). The mark is dropped from a statement that goes on past it, so that `:\n  |a| ≤ b` and `: |a| ≤ b` compare equal.
+  gsub(/\n[ \t]*\|/, "\n\001|", out)
+  gsub(/[[:space:]]+/, " ", out)
+  out = " " out " "
+  # The blocks open at each point, each closed by its own end: a namespace names its theorems, a section or a mutual
+  # block names none. So a theorem's name is the one Lean gives it.
+  depth = 0
+  while (match(out, / (namespace|section|mutual|end|theorem|lemma) /)) {
+    kw = substr(out, RSTART + 1, RLENGTH - 2)
+    out = substr(out, RSTART + RLENGTH - 1)
+    if (kw == "end") { if (depth > 0) depth--; continue }
+    if (kw == "section" || kw == "mutual") { ns[++depth] = ""; continue }
+    if (!match(out, /^ [^ ]+/)) break
+    name = substr(out, 2, RLENGTH - 1)
+    out = substr(out, RLENGTH + 1)
+    if (kw == "namespace") { ns[++depth] = name; continue }
+    prefix = ""
+    for (k = 1; k <= depth; k++) if (ns[k] != "") prefix = prefix ns[k] "."
+    if (substr(name, 1, 7) == "_root_.") { name = substr(name, 8); prefix = "" }
+    full = prefix name
+    # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration
+    # or command. A # stops it only as one of Lean's commands (#eval, #check, …), not as a prefix notation (#s).
+    stop = length(out) + 1
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|#(eval!?|check|check_failure|print|reduce|synth|exit|guard|guard_expr|guard_msgs|help|where|version|simp|conv|norm_num|find|lint|time)|@\[)( |$)/)) stop = RSTART
+    p = index(out, ":=")
+    if (p > 0 && p < stop) stop = p
+    else { p = index(out, "\001"); if (p > 0 && p < stop) stop = p }
+    statement = substr(out, 1, stop - 1)
+    gsub(/\001/, "", statement)
+    gsub(/^ +| +$/, "", statement)
+    # <Module>.<name>, without repeating the module when the namespace already names it.
+    key = (substr(full, 1, length(module) + 1) == module ".") ? full : module "." full
+    print key "\t" statement
+    out = substr(out, stop)
+  }
+}
+AWK
+
+# lean_statements <rev>: "<Module>.<name>\t<statement>" for each theorem of the modules under lean/, of a commit's
+# tree, or of the working tree (the files git sees) when <rev> is empty, in name order.
+lean_statements() {
+	local rev=$1 f list text module
+	tmp_file list
+	tmp_file text
+	if [ -n "$rev" ]; then
+		git ls-tree -r -z --name-only "$rev" -- lean/ >"$list" || return 1
+	else
+		git ls-files -z --cached --others --exclude-standard --deduplicate -- ':(top,glob)lean/**/*.lean' >"$list" ||
+			return 1
+	fi
+	while IFS= read -r -d '' f; do
+		[[ $f == *.lean ]] || continue
+		if [ -n "$rev" ]; then
+			git cat-file blob "$rev:$f" >"$text" || return 1
+		elif [ -f "$f" ]; then
+			cp -- "$f" "$text" || return 1
+		else
+			continue
+		fi
+		module=$(lean_module "$f")
+		LC_ALL=C awk -v module="$module" "$statements_awk" "$text" || return 1
+	done <"$list" >"$text.all"
+	LC_ALL=C sort "$text.all"
+	rm -f -- "$text.all"
+}
+
+# base_has_lean <base>: the base's tree has a module under lean/. Asks git alone, so that a repo without Lean needs
+# no other tool for the report.
+base_has_lean() {
+	local files
+	files=$(git ls-tree -r --name-only "$1" -- lean/) || die "cannot read the tree of $1"
+	[[ $'\n'$files$'\n' == *.lean$'\n'* ]]
+}
+
+# statements_changed <base> <file>: the theorems under lean/ whose statement the change edits or removes, one per
+# line, in name order, into <file>. None when the base has no lean/ module.
+statements_changed() {
+	local before after
+	tmp_file before
+	tmp_file after
+	: >"$2"
+	lean_statements "$1" >"$before" || die "cannot read the theorems of $1"
+	[ -s "$before" ] || return 0
+	lean_statements "" >"$after" || die "cannot read the theorems of the working tree"
+	LC_ALL=C awk -F '\t' -v after="$after" 'FILENAME == after { now[$1] = $2; seen[$1] = 1; next }
+		!($1 in seen) || now[$1] != $2 { print $1 }' "$after" "$before" >"$2" || die "cannot compare the theorems"
+	LC_ALL=C sort -u -o "$2" "$2" || die "cannot sort $2"
+}
+
 cmd_new_code() {
 	parse_base_option new-code "$@"
 	find_repo
 	resolve_base
-	local diff
+	local diff statements
 	tmp_file diff
+	tmp_file statements
 	change_diff "$base_sha" >"$diff"
-	new_code_json "$diff"
+	if base_has_lean "$base_sha"; then statements_changed "$base_sha" "$statements"; fi
+	new_code_json "$diff" | jq -S --rawfile s "$statements" \
+		'($s | split("\n") | .[:-1]) as $s | if $s == [] then . else . + {statements_changed: $s} end'
 	finish 0
 }
 
@@ -2422,6 +2539,273 @@ builtin_tla() {
 	finish 1
 }
 
+# lean: the repo's Lean proofs, a Lake package in lean/, in four steps run from lean/, each run whatever the others
+# found, so that one run shows every failure:
+#   1. build: `lake build --wfail`, which fails on a false theorem and on a `sorry` (a warning --wfail fails);
+#   2. axioms: `lake check`, Lean's own audit since 4.35.0, which builds and exports the package's default targets in
+#      a bubblewrap sandbox, replays them through the kernel and fails on any axiom but propext, Classical.choice and
+#      Quot.sound: an axiom of the package's own, native_decide's Lean.ofReduceBool, a hidden sorry. Its replay takes
+#      a minute or more whatever the package's size (it replays Lean's core too), so a pass is kept in
+#      lean/.lake/assay-check, keyed by Lean's version and the content of the files git sees under lean/ but
+#      lean/vectors/, and a later run with the same key prints the kept output instead of running it again;
+#   3. vectors: `lake exe vectors <git-dir>/assay/lean/vectors`, whose files must be the same, byte for byte and as a
+#      set, as those git sees in lean/vectors/;
+#   4. links: each `-- assay: abstracts <path>` line of a module names a file git sees, which names the module back
+#      (`assay: proved in lean/<module path>.lean`, in a comment of its own syntax); each such comment outside lean/
+#      names a module that abstracts that file; a module with an abstracts line has its vectors file, and each vectors
+#      file is named by some file git sees outside lean/, the host test that replays it.
+# Lean 4.35.0 or later, for lake check: an older one fails the check, naming its version. Nothing is written into the
+# tree but lean/.lake/, which git must ignore (the build steps are skipped when it does not, and the check fails).
+# <git-dir>/assay/lean is emptied first. Lake's progress lines, which carry timings and say "Built" on one run and
+# "Replayed" on the next, and its trace lines are left out of the log, so that the same tree gives the same log. The
+# last lines name each failing step with what failed, then each failing module.
+lean_min_minor=35
+lean_check_scheme="assay lean check 1"
+
+# lean_module <path>: the module of a file under lean/: lean/Proofs/Version.lean is Proofs.Version.
+lean_module() {
+	local m=${1#lean/}
+	m=${m%.lean}
+	echo "${m//\//.}"
+}
+
+# lean_quiet <file>: a Lake command's output without its progress and trace lines.
+lean_quiet() {
+	LC_ALL=C grep -v -E '^(trace: |(✔|✖|⚠|ℹ) \[[0-9]+/[0-9]+\] )' "$1" || true
+}
+
+# lean_visible <list> <pathspec>...: the files git sees (tracked, or untracked but not ignored) that match, in name
+# order, NUL-terminated, into <list>.
+lean_visible() {
+	local list=$1 f
+	shift
+	git ls-files -z --cached --others --exclude-standard --deduplicate -- "$@" >"$list.all" ||
+		die "cannot list the working tree"
+	LC_ALL=C sort -z -o "$list.all" "$list.all" || die "cannot sort $list.all"
+	: >"$list"
+	while IFS= read -r -d '' f; do
+		if [ -f "$f" ]; then printf '%s\0' "$f" >>"$list"; fi
+	done <"$list.all"
+	rm -f -- "$list.all"
+}
+
+# lean_sees <path>: git sees the file at <path>.
+lean_sees() {
+	local out
+	[ -f "$1" ] || return 1
+	out=$(git ls-files --cached --others --exclude-standard -- ":(top,literal)$1") || return 1
+	[ -n "$out" ]
+}
+
+builtin_lean() {
+	local dir list out rc version key keep f m p name line hit
+	local -a failures=() modules=() names=()
+	declare -A failing=() abstracts=() generated=() committed=()
+	[ $# -eq 0 ] || usage_error "lean takes no argument"
+	find_repo
+	if ! command -v lake >/dev/null; then
+		echo "assay: cannot find lake on the PATH" >&2
+		finish 127
+	fi
+	if [ ! -f lean/lakefile.toml ] && [ ! -f lean/lakefile.lean ]; then
+		echo "no lean/lakefile.* to check"
+		finish 0
+	fi
+	out=$(lake --version 2>&1 </dev/null) || true
+	if ! [[ $out =~ Lean\ version\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+		echo "cannot read Lean's version from lake --version: $out"
+		finish 1
+	fi
+	version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}
+	if [ "${BASH_REMATCH[1]}" -lt 4 ] || { [ "${BASH_REMATCH[1]}" -eq 4 ] && [ "${BASH_REMATCH[2]}" -lt "$lean_min_minor" ]; }; then
+		echo "Lean $version found: the lean check needs Lean 4.$lean_min_minor.0 or later, for lake check"
+		finish 1
+	fi
+	dir=$gitdir/assay/lean
+	rm -rf "${dir:?}"
+	mkdir -p "$dir" || die "cannot create $dir"
+
+	tmp_file list
+	lean_visible "$list" ':(top,glob)lean/**/*.lean'
+	while IFS= read -r -d '' f; do modules+=("$f"); done <"$list"
+
+	rc=0
+	git check-ignore -q lean/.lake || rc=$?
+	if [ "$rc" -gt 1 ]; then die "cannot ask git whether lean/.lake is ignored"; fi
+	if [ "$rc" -eq 1 ]; then
+		failures+=("lean/.lake is not ignored: lean/.gitignore needs the line /.lake, as lake new writes it")
+		echo "lean/.lake is not ignored by git: the build, lake check and lake exe vectors, which write there, are skipped"
+		echo
+	else
+		if [ ! -f lean/lake-manifest.json ]; then
+			failures+=("no lean/lake-manifest.json: the build writes it; commit it")
+		fi
+
+		# 1. The build.
+		echo "\$ lake build --wfail"
+		rc=0
+		(cd lean && lake build -q --wfail) </dev/null >"$dir/build.out" 2>&1 || rc=$?
+		lean_quiet "$dir/build.out"
+		echo
+		if [ "$rc" -ne 0 ]; then
+			failures+=("build: lake build --wfail exit $rc")
+			# Lake names each target that failed: "- Proofs.Version", or "- Proofs.Version:c.o".
+			sed -n 's/^- \([^ ]*\)$/\1/p' "$dir/build.out" >"$dir/targets" || die "cannot read $dir/build.out"
+			while IFS= read -r m; do failing[${m%%:*}]=1; done <"$dir/targets"
+		fi
+
+		# 2. The axioms.
+		key=$(
+			{
+				echo "$lean_check_scheme"
+				lake --version 2>&1 </dev/null
+				lean_visible "$dir/key.list" ':(top)lean/' ':(top,exclude)lean/vectors/'
+				xargs -0 -r sha256sum -- <"$dir/key.list"
+			} | sha256sum
+		) || die "cannot hash lean/"
+		key=${key%% *}
+		keep=lean/.lake/assay-check
+		echo "\$ lake check"
+		line=
+		if [ -f "$keep" ]; then read -r line <"$keep" || true; fi
+		if [ "$line" = "$key" ]; then
+			tail -n +2 "$keep"
+		else
+			rc=0
+			(cd lean && lake check) </dev/null >"$dir/check.out" 2>&1 || rc=$?
+			# The axioms it lists come in no fixed order.
+			lean_quiet "$dir/check.out" | awk '
+				/^Uses axioms: / {
+					n = split(substr($0, 14), a, ", ")
+					for (i = 2; i <= n; i++) { v = a[i]; for (j = i - 1; j >= 1 && a[j] > v; j--) a[j + 1] = a[j]; a[j + 1] = v }
+					s = a[1]; for (i = 2; i <= n; i++) s = s ", " a[i]
+					print "Uses axioms: " s; next
+				}
+				{ print }' >"$dir/check.txt"
+			cat "$dir/check.txt"
+			if [ "$rc" -eq 0 ]; then
+				if [ -d lean/.lake ]; then { echo "$key" && cat "$dir/check.txt"; } >"$keep" || die "cannot write $keep"; fi
+			elif [ "$rc" -eq 2 ]; then
+				failures+=("axioms: lake check could not start (exit 2): its message is above")
+			else
+				failures+=("axioms: lake check exit $rc")
+				# "error: Axiom 'everything_holds' is not permitted; it is used by 'cmp_lt_of_any'": the module that
+				# declares the theorem, by its last name.
+				sed -n "s/.*it is used by '\\([^']*\\)'.*/\\1/p" "$dir/check.txt" >"$dir/theorems" ||
+					die "cannot read $dir/check.txt"
+				while IFS= read -r name; do
+					name=${name##*.}
+					for f in "${modules[@]}"; do
+						if grep -q -E "(theorem|lemma|def|abbrev|instance)[[:space:]]+([^[:space:]]*\.)?$name([[:space:]]|$)" "$f"; then
+							failing[$(lean_module "$f")]=1
+						fi
+					done
+				done <"$dir/theorems"
+			fi
+		fi
+		echo
+
+		# 3. The vectors.
+		echo "\$ lake exe vectors $dir/vectors"
+		rc=0
+		(cd lean && lake -q exe vectors "$dir/vectors") </dev/null >"$dir/vectors.out" 2>&1 || rc=$?
+		lean_quiet "$dir/vectors.out"
+		if [ "$rc" -ne 0 ]; then
+			failures+=("vectors: lake exe vectors exit $rc")
+		else
+			if [ -d "$dir/vectors" ]; then
+				find "$dir/vectors" -type f -print0 >"$dir/generated" || die "cannot list $dir/vectors"
+				while IFS= read -r -d '' f; do generated[${f#"$dir/vectors/"}]=1; done <"$dir/generated"
+			fi
+			lean_visible "$list" ':(top)lean/vectors/'
+			while IFS= read -r -d '' f; do committed[${f#lean/vectors/}]=1; done <"$list"
+			printf '%s\n' "${!generated[@]}" "${!committed[@]}" >"$dir/names"
+			LC_ALL=C sort -u -o "$dir/names" "$dir/names" || die "cannot sort $dir/names"
+			mapfile -t names <"$dir/names"
+			for name in "${names[@]}"; do
+				[ -n "$name" ] || continue
+				m=
+				if [ -z "${generated[$name]:-}" ]; then
+					failures+=("vectors: lean/vectors/$name is extra: no reference writes it")
+				elif [ -z "${committed[$name]:-}" ]; then
+					failures+=("vectors: lean/vectors/$name is missing")
+					m=1
+				elif ! cmp -s -- "$dir/vectors/$name" "lean/vectors/$name"; then
+					failures+=("vectors: lean/vectors/$name is stale: the reference computes other vectors")
+					diff -- "lean/vectors/$name" "$dir/vectors/$name" | head -n 10 || true
+					m=1
+				fi
+				if [ -n "$m" ]; then
+					for f in "${modules[@]}"; do
+						if [ "${f##*/}" = "${name%.jsonl}.lean" ]; then failing[$(lean_module "$f")]=1; fi
+					done
+				fi
+			done
+			if [ ${#failures[@]} -gt 0 ] && [[ ${failures[-1]} == vectors:* ]]; then
+				echo "regenerate them: cd lean && rm -rf vectors && lake exe vectors vectors"
+			fi
+		fi
+		echo
+	fi
+
+	# 4. The links.
+	echo "links"
+	for f in "${modules[@]}"; do
+		abstracts[$f]=
+		sed -n 's/^--[[:space:]]*assay: abstracts[[:space:]]\{1,\}//p' "$f" >"$dir/abstracts" || die "cannot read $f"
+		while IFS= read -r p; do
+			p=${p%"${p##*[![:space:]]}"}
+			abstracts[$f]+="$p"$'\n'
+			if ! lean_sees "$p"; then
+				failures+=("links: $f abstracts $p, which is not a file git sees")
+				failing[$(lean_module "$f")]=1
+			elif ! grep -q -F -- "assay: proved in $f" "$p"; then
+				failures+=("links: $p does not name $f back (a comment holding \`assay: proved in $f\`)")
+				failing[$(lean_module "$f")]=1
+			fi
+		done <"$dir/abstracts"
+		if [ -n "${abstracts[$f]}" ]; then
+			name=${f##*/}
+			name=lean/vectors/${name%.lean}.jsonl
+			if ! lean_sees "$name"; then
+				failures+=("links: $f abstracts code but has no vectors file, $name")
+				failing[$(lean_module "$f")]=1
+			fi
+		fi
+	done
+	# Each `assay: proved in` comment outside lean/: git grep prints "<file>\0<line>\0<match>".
+	while IFS= read -r -d '' f && IFS= read -r -d '' line && IFS= read -r hit; do
+		m=${hit#assay: proved in }
+		if [ -z "${abstracts[$m]+set}" ]; then
+			failures+=("links: $f:$line names $m, which is not a module git sees")
+		elif [[ $'\n'${abstracts[$m]} != *$'\n'"$f"$'\n'* ]]; then
+			failures+=("links: $f:$line names $m, which does not abstract $f (no \`-- assay: abstracts $f\` line)")
+			failing[$(lean_module "$m")]=1
+		fi
+	done < <(git grep --untracked -I -z -n -o -E 'assay: proved in lean/[^[:space:]]+\.lean' -- ':(top)' \
+		':(top,exclude)lean/' || true)
+	# Each vectors file is named outside lean/, by the host test that replays it.
+	lean_visible "$list" ':(top)lean/vectors/'
+	while IFS= read -r -d '' f; do
+		if ! git grep --untracked -I -q -F -e "$f" -- ':(top)' ':(top,exclude)lean/'; then
+			failures+=("links: $f is named by no file outside lean/: no host test replays it")
+			name=${f##*/}
+			for m in "${modules[@]}"; do
+				if [ "${m##*/}" = "${name%.jsonl}.lean" ]; then failing[$(lean_module "$m")]=1; fi
+			done
+		fi
+	done <"$list"
+	echo
+
+	if [ ${#failures[@]} -eq 0 ]; then
+		echo "every step passed: build, axioms, vectors, links"
+		finish 0
+	fi
+	printf '%s\n' "${failures[@]}"
+	if [ ${#failing[@]} -gt 0 ]; then printf 'failing module: %s\n' "${!failing[@]}" | LC_ALL=C sort; fi
+	finish 1
+}
+
 cmd_builtin() {
 	[ $# -ge 1 ] || usage_error "builtin needs the name of a built-in check"
 	local check=$1
@@ -2436,6 +2820,7 @@ cmd_builtin() {
 	suppressions) builtin_suppressions "$@" ;;
 	findings) builtin_findings "$@" ;;
 	tla) builtin_tla "$@" ;;
+	lean) builtin_lean "$@" ;;
 	*) usage_error "no built-in check named '$check'" ;;
 	esac
 }
@@ -2810,7 +3195,7 @@ print_head() {
 }
 
 run_checks() {
-	local logdir=$gitdir/assay n log rc t0 now secs start i shown what lowered default note report
+	local logdir=$gitdir/assay n log rc t0 now secs start i shown what lowered default note report changed line
 	local covdir=$gitdir/assay/coverage.tmp
 	local -a skipped=()
 	# why: what a failing check's lines say in parentheses; detail: the file its failure section shows instead of its
@@ -2859,6 +3244,11 @@ run_checks() {
 		echo "  skipped: $n (no ${c_requires[$n]})"
 	done
 	presets_behind
+	if base_has_lean "$base_sha"; then
+		tmp_file changed
+		statements_changed "$base_sha" "$changed"
+		while IFS= read -r line; do echo "  statement changed: $line"; done <"$changed"
+	fi
 
 	now_us
 	start=$now

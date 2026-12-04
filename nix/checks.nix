@@ -30,6 +30,13 @@ let
               default = config.devenv.root;
             };
           };
+          lean4 = {
+            enable = lib.mkEnableOption "Lean 4";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = pkgs.lean4;
+            };
+          };
           nix.enable = lib.mkEnableOption "Nix";
           shell.enable = lib.mkEnableOption "shell";
           # The other languages the module reads, for assay rule new's default language, and one it does not.
@@ -123,6 +130,8 @@ let
   oxfmtExec = config: config.assay.checks.oxfmt.exec;
   builtinDemoPack = evalBuiltin { assay.rulePacks = [ "demo" ]; };
   builtinTla = evalBuiltin { assay.checks.tla.enable = true; };
+  builtinLean = evalBuiltin { assay.checks.lean.enable = true; };
+  builtinLeanLanguage = evalBuiltin { languages.lean4.enable = true; };
   languagesOn = evalWith {
     languages = {
       javascript.enable = true;
@@ -497,6 +506,35 @@ let
       && builtinPlain.assay.checks.tla.exec == "assay builtin tla";
     "TLC joins the devenv only once the repo turns the tla check on" =
       !(lib.elem "tlaplus" (names builtinPlain)) && lib.elem "tlaplus" (names builtinTla);
+    "the lean check is off by default, runs in the full run only, and requires lean/lakefile.*" =
+      (listed builtinPlain).lean == {
+        fast = false;
+        enable = false;
+        requires = "lean/lakefile.*";
+        coverage = null;
+      }
+      && builtinPlain.assay.checks.lean.exec == "assay builtin lean";
+    "the lean check comes on with languages.lean4.enable, and its turning off is then a loosening" =
+      builtinLeanLanguage.assay.checks.lean.enable
+      && !evaluatesBuiltin {
+        languages.lean4.enable = true;
+        assay.checks.lean.enable = false;
+      };
+    "Lean and bubblewrap join the devenv only once the lean check is on, Lean from the language's package" =
+      !(lib.elem "lean4" (names builtinPlain))
+      && !(lib.elem "bubblewrap" (names builtinPlain))
+      && lib.all (c: lib.elem "lean4" (names c) && lib.elem "bubblewrap" (names c)) [
+        builtinLean
+        builtinLeanLanguage
+      ]
+      && lib.elem "lean4-of-the-language" (
+        names (evalBuiltin {
+          languages.lean4 = {
+            enable = true;
+            package = pkgs.writeShellScriptBin "lean4-of-the-language" "";
+          };
+        })
+      );
     "a default check on by default keeps its tools when the repo turns it off" = lib.elem "gitleaks" (
       names (evalBuiltin {
         assay.checks.gitleaks = {
@@ -774,8 +812,10 @@ in
         same ${builtinJavascript.env.ASSAY_CONFIG} ${../test/defaults/javascript.json}
         same ${builtinFrontend.env.ASSAY_CONFIG} ${../test/defaults/javascript-frontend.json}
         same ${builtinPython.env.ASSAY_CONFIG} ${../test/defaults/python.json}
-        # Turning the tla check on is no loosening.
+        # Turning the tla check on is no loosening; nor is the lean check's, by itself or with the language.
         jq -e '.checks.tla.enable and .loosenings == []' ${builtinTla.env.ASSAY_CONFIG}
+        jq -e '.checks.lean.enable and .loosenings == []' ${builtinLean.env.ASSAY_CONFIG}
+        jq -e '.checks.lean.enable and .loosenings == []' ${builtinLeanLanguage.env.ASSAY_CONFIG}
         # A loosening of the analyzer, with what it is; a tightening, none.
         jq -e '.loosenings == [
             {check: "findings", kind: "setting", reason: "parsers are one big match",

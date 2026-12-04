@@ -31,8 +31,8 @@ One of assay's default checks that does not depend on the repo's languages: ever
 runs it, unless it is an opt-in check.
 
 **Opt-in check**:
-A built-in check that is off until a repo turns it on in its `devenv.nix`, such as `tla`; its tools join the repo's
-devenv only then.
+A built-in check that is off until a repo turns it on in its `devenv.nix`, such as `tla` and `lean` (which also comes
+on with the Lean language); its tools join the repo's devenv only then.
 
 **Base**:
 The commit a change is measured against; the change is everything between it and the working tree.
@@ -81,7 +81,15 @@ An input or a sequence of steps for which a property fails.
 A TLA+ specification of how a system behaves, which TLC checks exhaustively within bounds.
 
 **Proof**:
-A Lean theorem about an algorithm, checked by Lean's compiler.
+A Lean theorem about an algorithm, checked by Lean's compiler and kernel; it covers a reference.
+
+**Reference**:
+A small executable Lean definition of an algorithm, written for clarity rather than speed, which a proof's theorems
+are about. The repo's code, in any language, is not translated from it: conformance vectors tie the two.
+
+**Conformance vectors**:
+Input and output pairs a reference computes, every input up to a small bound plus the edges, committed as
+`lean/vectors/<Name>.jsonl`; an ordinary test in the host language replays them against the real code.
 
 ## Rules
 

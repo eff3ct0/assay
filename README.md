@@ -77,7 +77,7 @@ default off, redefining its `exec` or changing its `coverage` is a **loosening**
 a `reason`, and `assay check` lists every loosening with its reason in its header on every run.
 
 `assay.seed` (a positive 32-bit integer, `42` unless set) is exported as `ASSAY_SEED`, so that property-based tests run
-with a fixed seed ([properties](#properties-and-the-tla-check)).
+with a fixed seed ([properties](#properties-and-the-tla-and-lean-checks)).
 
 `assay.rulePacks` (default `[]`) names the [rule packs](#rule-packs) the repo turns on.
 
@@ -125,7 +125,8 @@ assay check --list                                  list them, fast and off ones
   changed files only.
 - `--list` prints every check in name order, with `(fast)`, `(off)` or `(fast, off)` after its name: an off check is
   one the repo can turn on.
-- Output, on stdout: a header with the mode and the base, the loosenings and the skipped checks; one line per check
+- Output, on stdout: a header with the mode and the base, the loosenings, the skipped checks and the theorem statements
+  the change edits ([the `lean` check](#lean-proofs-and-the-lean-check)); one line per check
   (`ok`, `FAIL` or `skip`, its name, its seconds, and for a check with `coverage` how many new lines its report
   covers); for each failure its command, the first 100 lines of its output (of diff-cover's report, when it failed
   on coverage) and its full log, `<git-dir>/assay/<check>.log`; a last line with the count and the command that
@@ -222,8 +223,9 @@ assay check · base origin/main@ab03c18 (fork-point)
 Every repo that imports the module runs these, whatever its languages, and all of them but `findings` are fast. The
 tools they run (actionlint, ast-grep, gitleaks and oxfmt from the repo's nixpkgs; qlty, and radarlint for Python and
 Scala, from assay's own packages) join the repo's devenv, so the fix commands run there too. They are default checks:
-turning one off or redefining its `exec` is a loosening. One more built-in check, `tla`, is opt-in: off until a repo
-turns it on ([properties and the `tla` check](#properties-and-the-tla-check)).
+turning one off or redefining its `exec` is a loosening. Two more built-in checks are opt-in: `tla`, off until a repo
+turns it on, and `lean`, off until a repo enables Lean or turns it on
+([properties, and the `tla` and `lean` checks](#properties-and-the-tla-and-lean-checks)).
 
 - `actionlint`: the GitHub workflows, skipped without `.github/workflows/*`: their syntax, their expressions, and
   shellcheck over each `run:` block. zizmor is not run: its default audits would rewrite every workflow, and its
@@ -315,6 +317,10 @@ $ assay new-code
 {"src/app.py":[[3,5],[12,12]],"src/new.py":[[1,40]]}
 ```
 
+When the change edits or removes the statement of a theorem in `lean/` that exists at the base, the object also has the
+key `statements_changed`, the list of those theorems, `<Module>.<name>`, in name order
+([the `lean` check](#lean-proofs-and-the-lean-check)); with none, the key is absent.
+
 ### `assay builtin` and `assay new-code`
 
 ```
@@ -326,6 +332,7 @@ assay builtin preset                                the enabled languages' prese
 assay builtin suppressions [--base <rev>]           new suppressions name their rule and give a reason
 assay builtin findings [--base <rev>]               no new finding on the change
 assay builtin tla                                   TLC over the repo's TLA+ models
+assay builtin lean                                  the repo's Lean proofs: build, axioms, vectors and links
 assay builtin osv-scanner [--base <rev>] <lockfile>...
                                                     no advisory on a dependency version the change adds or changes
 assay new-code [--base <rev>]                       the change's new code, as JSON
@@ -334,8 +341,8 @@ assay new-code [--base <rev>]                       the change's new code, as JS
 The built-in checks that are assay's own code run as `assay builtin <check>`, which is their `exec`; an agent can run
 one alone. The language checks share [`assay builtin osv-scanner`](#advisories-on-the-change) for advisory
 comparisons. The base is `assay check`'s, from `ASSAY_BASE` when `assay check` runs them. Exit codes: `0` passed,
-`1` failed, `2` could not run, `127` the tool (gitleaks, ast-grep, qlty, radarlint, tlc, osv-scanner) is missing.
-Outside the repo's devenv they re-execute themselves through it, as `assay check` does.
+`1` failed, `2` could not run, `127` the tool (gitleaks, ast-grep, qlty, radarlint, tlc, lake, osv-scanner) is
+missing. Outside the repo's devenv they re-execute themselves through it, as `assay check` does.
 
 ## `assay findings`
 
@@ -511,7 +518,7 @@ no severity threshold.
   advisory that does not apply goes in the repo's `osv-scanner.toml`, with its reason.
 - It needs the network (the OSV API), so the check runs in the full run only; osv-scanner failing is exit 2.
 
-## Properties and the `tla` check
+## Properties, and the `tla` and `lean` checks
 
 A **property** is a statement that holds for every input or every behaviour: a property-based test tries it on
 generated inputs, TLC checks it on every state of a bounded TLA+ model, and Lean proves it. The
@@ -540,6 +547,71 @@ run only, and is skipped without a `tla/*.cfg`.
   errors), and so does a `.cfg` without its `.tla`. The trace is in the check's log, and its last lines name each
   failing configuration with TLC's exit code.
 - Each configuration finishes in under a minute: a model shrinks its constants rather than grow the budget.
+
+### Lean proofs and the `lean` check
+
+A Lean proof verifies code written in any of the repo's languages, when the skill's ladder says it pays off. The proof
+covers a **reference**, a small executable Lean definition of the algorithm with the theorems about it; the repo's code
+is tied to the reference by **conformance vectors**, input and output pairs the reference computes, which an ordinary
+test in the host language replays against the real code, with no Lean in the host's test run.
+
+- **Layout**: `lean/` at the root is a Lake package: `lean/lakefile.toml` (or `lakefile.lean`),
+  `lean/lake-manifest.json`, the proof modules under `lean/<Package>/<Name>.lean`, the vectors under `lean/vectors/`,
+  and `lean/.gitignore` with `/.lake`. No `require` (Mathlib and Batteries need elan and the network), and no
+  `lean-toolchain`: the version is the devenv's. The package declares a `lean_exe` named `vectors`, whose `main`
+  takes a directory and writes each reference's `<Name>.jsonl` into it.
+- **Vectors**: `lean/vectors/<Name>.jsonl`, one compact JSON object per line, `{"input": …, "output": …}`, written by
+  Lean's `Json.compress`, and committed.
+- **Links, both ways**: the proof module carries one line per file it abstracts, `-- assay: abstracts <path>`
+  (relative to the root); each of those files carries a comment holding `assay: proved in lean/<Module path>.lean`, in
+  its own comment syntax. The host test names its vectors file by its path from the root (`lean/vectors/<Name>.jsonl`).
+
+The `lean` check comes on with `languages.lean4.enable`, for a repo whose code is Lean, and a repo of another language
+turns it on in its `devenv.nix`, without declaring Lean as one of its languages:
+
+```nix
+{ assay.checks.lean.enable = true; }
+```
+
+It brings the language's `languages.lean4.package` when Lean is on, nixpkgs' `lean4` (Lake included) otherwise, and
+bubblewrap. It runs in the full run only, and is skipped without a `lean/lakefile.*`. It needs Lean 4.35.0 or later, for
+`lake check`: an older one fails it, naming the version it found. `assay builtin lean` runs four steps from `lean/`,
+every one run so that one run shows every failure:
+
+1. `lake build --wfail`: a false theorem fails, and so does a `sorry`, a warning `--wfail` turns into a failure;
+2. the axiom audit, `lake check`: Lean's own command, which builds and exports the package's default targets in a
+   bubblewrap sandbox, replays them through the kernel, and fails on any axiom other than `propext`,
+   `Classical.choice` and `Quot.sound`, naming the theorem and the axiom: an `axiom` of the package's own,
+   `native_decide`, a `sorry` hidden from the build. Its sandbox needs unprivileged user namespaces; where they are
+   not available, the step fails with bubblewrap's message. The replay takes a minute or more for any package (it
+   replays Lean's core as well), so a pass is kept in `lean/.lake/assay-check`, keyed by Lean's version and the content
+   of the files git sees under `lean/` but `lean/vectors/`; a run with the same key prints the kept output;
+3. the vectors: `lake exe vectors <git-dir>/assay/lean/vectors`, compared byte for byte, and as a set of files, with
+   `lean/vectors/`: a stale, missing or extra file fails, with the command that writes them again;
+4. the links: an `abstracts` path that is not a file git sees, or does not name the module back; a `proved in`
+   comment outside `lean/` that names a module that does not exist or does not abstract that file; a module with an
+   `abstracts` line and no vectors file; a vectors file that no file git sees outside `lean/` names (no host test
+   replays it).
+
+Nothing is written into the tree but `lean/.lake/`, which git must ignore: when it does not, the check fails and skips
+the three steps that write there. `<git-dir>/assay/lean` is emptied at the start of each run. Lake's progress and trace
+lines are left out of the log, so that the same tree gives the same log; its last lines name each failing step with
+what failed, then each failing module.
+
+A theorem's statement is part of the contract: an agent that cannot prove a property can weaken the theorem and still
+pass. A change that edits the statement of a theorem in `lean/` that exists at the base, or removes that theorem, is
+listed in `assay check`'s header and in [`assay new-code`](#new-code)'s JSON; it fails nothing. Statements are compared
+as text: `theorem <name>` (or `lemma`) up to its first `:=` or `where`, or, for an equation-style theorem (no `:=`
+before the next declaration), up to its first line that starts with `|`, with comments left out and whitespace
+collapsed, by `<Module>.<name>`, where the name is the one Lean gives it (the namespaces open around it, each closed by
+its own `end`, as are `section` and `mutual` blocks; the module is not repeated when the name already starts with it).
+A new theorem, or a change to a proof alone, is not listed; in an equation-style theorem whose alternatives hold a
+`:=` (`have h := …`), a change to the alternatives before it is.
+
+```
+assay check · base origin/main@ab03c18 (fork-point)
+  statement changed: Proofs.Version.cmp_trans
+```
 
 ## Code rules
 

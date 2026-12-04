@@ -161,6 +161,14 @@ tla_on() {
 	export ASSAY_CONFIG=$T/tla.json
 }
 
+# lean_on: the built-in checks' configuration of a plain repo (builtin_checks plain) with the lean check turned on, as
+# a repo of another language turns it on in its devenv.nix.
+lean_on() {
+	builtin_checks plain
+	jq '.checks.lean.enable = true' "$ASSAY_CONFIG" >"$T/lean.json"
+	export ASSAY_CONFIG=$T/lean.json
+}
+
 # shaped_repo: a repo with one commit that every built-in check passes, as the current directory.
 shaped_repo() {
 	local_repo
