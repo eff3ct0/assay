@@ -325,8 +325,9 @@ one), each in a form that passes:
 - Scala's include ScalaTest's `ignore("…")`, `ignore should …` (and `must`, `can`, `in`) and `"…" ignore { … }`, and
   munit's options after others (`"…".tag(Slow).ignore`, `"…".tag(Slow).only`) or of `new TestOptions("…")`.
 - Skips and focus markers are code: one in a string or a comment is not read, nor is a name that only looks like one
-  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`); a call of `fit`, `xit` or kin is a marker even
-  where the file declares a function of that name, so such a helper takes another name. In JavaScript and TypeScript
+  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`); a call of `fit`, `xit` or kin (also through
+  `.each` or `.failing`) is a marker even where the file declares a function of that name, so such a helper takes
+  another name; another use of the name (`fit.width`) is none. In JavaScript and TypeScript
   (`js` `jsx` `mjs` `cjs` `ts` `tsx` `mts` `cts`), ast-grep's parser finds them, so strings, comments, regex literals,
   templates and JSX are told from code as the language does, and a chain split over lines (`it` / `.only(`) is one
   marker; the check runs ast-grep from outside the repo, so the repo's own `sgconfig.yml` does not apply, and exits 127

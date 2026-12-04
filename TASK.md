@@ -83,3 +83,7 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
     (README says such a helper takes another name). Test "ast-grep: a description is its own call's, .each and
     template reasons count, a declared fit is still a marker, JSX text no reason" (fails at 1c78c9e). Remaining: this
     round's critic, then one recheck; remove this file once a critic passes.
+14. Round 4 critic: fail, one failure. F1: the `call` rule took `fit` or kin as the object of any member expression,
+    so `fit.width` or `xit.call(null)` was a marker (contrary to README and the PR). Fixed: only `.each` and
+    `.failing` (Jest's) count; the same test adds `d.test.js` (fails at e747364). Remaining: one recheck of F1 and the
+    fix's diff; remove this file if it passes, else record what it finds.

@@ -1566,8 +1566,9 @@ language: LANG
 rule:
   kind: comment
 YAML
-# A call of one of Jasmine's and Jest's global functions (NAME), alone or through .each. A function or variable of the
-# file's own with that name is no exception: each call of it is a marker.
+# A call of one of Jasmine's and Jest's global functions (NAME), alone or through .each or .failing; any other use of
+# the name (fit.width) is not one. A function or variable of the file's own with that name is no exception: each call
+# of it is a marker.
 IFS= read -r -d '' test_call_rule <<'YAML' || true
 id: call
 language: LANG
@@ -1581,6 +1582,9 @@ rule:
     - inside:
         kind: member_expression
         field: object
+        has:
+          field: property
+          regex: '^(each|failing)$'
 YAML
 
 builtin_suppressions() {
