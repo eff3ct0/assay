@@ -326,7 +326,11 @@ one), each in a form that passes:
   munit's options after others (`"…".tag(Slow).ignore`, `"…".tag(Slow).only`) or of `new TestOptions("…")`.
 - Skips and focus markers are code: one in a string or a comment is not read, a block comment, a triple-quoted string
   or a template literal over several lines included (a heredoc is read as code), nor is a name that only looks like
-  one (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). A reason given as an argument is any
+  one (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). In JavaScript, templates nest through
+  `${…}`, and a `/` starts a regex literal, blanked as a string, where it starts an operand (after `(`, `,`, `=`, `:`,
+  `[`, `!`, `&`, `|`, `?`, `{`, `}`, `;`, `=>`, a keyword such as `return` or `default`, or the condition of `if`,
+  `while` or `for`). The check reads code with a lexer, not a parser: code written to look like an open comment or
+  template to it hides what follows, in plain sight of a reviewer. A reason given as an argument is any
   argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call over
   several lines are read whole; the call is new when the line of its marker is.
   `pytest.importorskip` is no marker: the module it names is its reason. A skip has no rule to name. A focus marker

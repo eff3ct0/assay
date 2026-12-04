@@ -1018,10 +1018,16 @@ function scan_qlty(M, w, delim,   s, specs, why, at, len, named) {
 
 # code_view(lang, s, keep, st): s with the contents of its string literals turned to "x" (blanks kept) and, unless keep,
 # its comments to blanks; as long as s, so that a match in it is a match in s. Test markers are code: they are looked
-# for in it, never in a string or a comment. st: what the lines before left open, a block comment ("*/"), a
-# triple-quoted string or a template literal; what s leaves open is in cv_end. Other strings end with their line.
-function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
-  out = ""; q = st; n = length(s)
+# for in it, never in a string or a comment. st: what the lines before left open, which s starts in; what s leaves
+# open is in cv_end. That is a block comment ("*/", followed in JavaScript by the templates around it), a
+# triple-quoted string, or in JavaScript a stack of templates: "`" for the text of a template, "$" for a ${ in it and
+# "{" for a brace in that. Other strings end with their line. It is a lexer, not a parser: code written to look like
+# an open comment or template to it hides what follows, in plain sight of a reviewer.
+function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t, stk, top) {
+  out = ""; n = length(s); q = ""; stk = ""
+  if (substr(st, 1, 2) == "*/") { q = "*/"; stk = substr(st, 3) }
+  else if (st == "\"\"\"" || st == "\047\047\047") q = st
+  else stk = st
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1)
     if (q == "*/") {
@@ -1040,11 +1046,24 @@ function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
       out = out c
       continue
     }
+    top = substr(stk, length(stk), 1)
+    if (top == "`") {
+      # The text of a template: it ends at a backtick, and holds code in ${ }.
+      if (c == "`") { stk = substr(stk, 1, length(stk) - 1); out = out c }
+      else if (c == "$" && substr(s, i + 1, 1) == "{") { stk = stk "$"; out = out "${"; i++ }
+      else if (c == "\\" && i < n) { out = out "xx"; i++ }
+      else out = out (c ~ /[ \t]/ ? c : "x")
+      continue
+    }
+    if (lang == "js" && c == "`") { stk = stk "`"; out = out c; continue }
+    if (stk != "" && c == "{") { stk = stk "{"; out = out c; continue }
+    # A brace that closes a ${ goes back to the text of its template.
+    if (stk != "" && c == "}") { stk = substr(stk, 1, length(stk) - 1); out = out c; continue }
     if ((lang == "py" || lang == "scala") && (substr(s, i, 3) == "\"\"\"" || (lang == "py" && substr(s, i, 3) == "\047\047\047"))) {
       q = substr(s, i, 3); out = out q; i += 2
       continue
     }
-    if (c == "\"" || (c == "\047" && lang != "rs" && lang != "scala") || (c == "`" && lang == "js")) { q = c; out = out c; continue }
+    if (c == "\"" || (c == "\047" && lang != "rs" && lang != "scala")) { q = c; out = out c; continue }
     # A character literal in Rust and Scala, where a lone quote is a lifetime or a symbol.
     if (c == "\047" && match(substr(s, i), /^\047(\\.|[^\\\047])\047/)) {
       out = out "\047" substr("xx", 1, RLENGTH - 2) "\047"; i += RLENGTH - 1
@@ -1070,15 +1089,24 @@ function code_view(lang, s, keep, st,   out, n, i, c, q, p, e, t) {
     if (!keep) gsub(/./, " ", t)
     out = out t; i = e
   }
-  cv_end = (q == "*/" || q == "`" || length(q) == 3) ? q : ""
+  cv_end = (q == "*/") ? q stk : (length(q) == 3) ? q : stk
   return out
 }
 # regex_start(out): a "/" after out, the code view so far, starts an operand, and so a regex literal rather than a
-# division: at the start of the line, after an operator or an opening bracket, or after a keyword such as return.
-function regex_start(out) {
+# division: at the start of the line; after an opening bracket, a comma, an assignment, a colon, a logical operator,
+# "?", "!", "=>", a brace or ";"; after a keyword such as return; or after the condition of if, while or for.
+function regex_start(out,   d, i, ch) {
   sub(/[ \t]+$/, "", out)
-  if (out == "" || out ~ /[-(,=:[!&|?{};+*%<>~^]$/) return 1
-  return out ~ /(^|[^a-z0-9_$])(return|typeof|case|do|else|in|of|new|delete|void|throw|yield|await)$/
+  if (out == "" || out ~ /[(,=:[!&|?{};]$/ || out ~ /=>$/) return 1
+  if (out ~ /(^|[^a-z0-9_$])(return|typeof|instanceof|case|default|do|else|in|of|new|delete|void|throw|yield|await)$/) return 1
+  if (out !~ /\)$/) return 0
+  d = 0
+  for (i = length(out); i > 0; i--) {
+    ch = substr(out, i, 1)
+    if (ch == ")") d++
+    else if (ch == "(" && --d == 0) return substr(out, 1, i - 1) ~ /(^|[^a-z0-9_$])(if|while|for|with)[ \t]*$/
+  }
+  return 0
 }
 # regex_end(s, i): where the regex literal that starts at position i of s ends, at its closing "/" outside a
 # character class; 0 when the line has none, and so the "/" is no regex literal.

@@ -635,3 +635,36 @@ EOF
 	expected=$(printf '%s\n' 'url.test.ts:5: it.only' 'url.test.ts:6: it.skip')
 	[ "$actual" = "$expected" ]
 }
+
+@test "JavaScript templates nest, a regex literal is told from a division, and no marker after them is hidden" {
+	start
+	cat >a.test.ts <<'EOF'
+const esc = (s: string) => `${s.replace(/`/g, "\\`")}`;
+it.only("after a backtick in a regex in ${}", () => {});
+void `${/`/}`; it.only("on the same line", () => {});
+throw new Error(`Unused args: ${xs.map((arg) => `\`${arg}\``).join(", ")}`);
+it.only("after nested templates", () => {});
+const t = `a ${f(
+  `inner ${x}`,
+)} b`;
+it.only("after a ${} over several lines", () => {});
+export default /\/*$/;
+it.only("after a regex after default", () => {});
+if (ok) /`/.test(s);
+it.only("after a regex after an if", () => {});
+const n = i++ / 2; it.only("after a division", () => a / b);
+EOF
+	cat >b.test.jsx <<'EOF'
+render(<div>a</div>); it.only("a/b", () => {});
+const view = <p>a</p>{/*
+  it.only("in a JSX comment", () => {});
+*/};
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected=$(printf 'a.test.ts:%s it.only\n' 2: 3: 5: 9: 11: 13: 14:)
+	expected+=$'\nb.test.jsx:1: it.only'
+	[ "$actual" = "$expected" ]
+}

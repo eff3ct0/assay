@@ -42,4 +42,11 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
 6. p3rkins (relayed): «si algun agente necesita preguntarme algo, que haga lo que recomiende», so the recommendation is
    taken in a new round: `code_view` blanks a regex literal as a string where a `/` starts an operand (`regex_start`,
    `regex_end`); test "a JavaScript regex literal is no comment and no template literal" (fails without the fix).
-7. New round: a fresh critic, then one recheck; update the PR body; remove this file once the last critic passes.
+7. New round, critic: fail. F-A1 a backtick in a regex inside `${}` and F-A3 nested templates still opened a
+   template; F-A2 a regex after `default` or an `if`'s condition was not seen; F-A4 `i++ / 2` and `</div>` were taken
+   for a regex start (same-line false negatives); F-A5 a JSX `{/* … */}` lost its comment.
+8. Fix: templates nest through `${…}` (a stack in the code view's state); a regex starts only after `( , = : [ ! & | ?
+   { } ; =>`, a keyword (`default` included) or an `if`/`while`/`for` condition. Test "JavaScript templates nest, a
+   regex literal is told from a division, and no marker after them is hidden" (fails at 8fb95a9). README says the
+   check reads code with a lexer, not a parser.
+9. One recheck of F-A1 to F-A5 and the fix's diff; remove this file if it passes; update the PR body.
