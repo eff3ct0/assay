@@ -270,40 +270,65 @@ turns it on, and `lean`, off until a repo enables Lean or turns it on
 
 - `preset`: every language the repo's devenv enables whose preset applies is in `.assay-preset.json`. It fails with
   the command that fixes it, `assay preset <language>`; without shfmt, which tells shell scripts apart, it exits 127.
-- `suppressions`: a suppression (a comment or attribute that silences a finding at its place) added on new code
-  names the rule it silences and gives a reason. Old suppressions never block a change: one on a line the change
+- `suppressions`: a suppression (a comment or attribute that silences a finding at its place, or a marker that skips
+  a test) added on new code names the rule it silences and gives a reason, and no focus marker, which runs some tests
+  and silently drops the rest of the suite, is added. Old suppressions never block a change: one on a line the change
   leaves alone is not read, and one the change also removes from the same file, with the same marker and rules (a
   modified or moved line, in a file git sees as the same or renamed), is not new.
 
 The markers `suppressions` knows, by language (by a file's extension, and by its shebang for a shell script without
 one), each in a form that passes:
 
-| Language                                         | Marker                                             | Passes as                                                        |
-| ------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------- |
-| JavaScript, TypeScript (`js` `ts` `vue` and kin) | `eslint-disable`, `-line`, `-next-line`            | `// eslint-disable-next-line no-console -- <why>`                |
-|                                                  | `oxlint-disable`, `-line`, `-next-line`            | `// oxlint-disable-next-line no-console -- <why>`                |
-|                                                  | `@ts-expect-error`                                 | `// @ts-expect-error TS2345: <why>`                              |
-|                                                  | `@ts-ignore`, `@ts-nocheck`                        | never                                                            |
-|                                                  | `Stryker disable`                                  | `// Stryker disable next-line EqualityOperator: <why>`           |
-| Python (`py` `pyi`)                              | `noqa`, `ruff: noqa`, `flake8: noqa`               | `# noqa: E501  # <why>`                                          |
-|                                                  | `type: ignore`                                     | `# type: ignore[attr-defined]  # <why>`                          |
-|                                                  | `pyright: ignore`                                  | `# pyright: ignore[reportAttributeAccessIssue]  # <why>`         |
-|                                                  | `pragma: no cover`, `pragma: no branch`            | `# pragma: no cover  # <why>`                                    |
-| Rust (`rs`)                                      | `#[allow]`, `#[expect]`, `#![allow]`, `#![expect]` | `#[allow(clippy::too_many_lines, reason = "<why>")]`             |
-|                                                  | `#[mutants::skip]`                                 | `#[mutants::skip] // <why>`                                      |
-| Scala (`scala` `sc` `sbt`)                       | `@nowarn`                                          | `@nowarn("cat=deprecation") // <why>`                            |
-|                                                  | `@SuppressWarnings`                                | `@SuppressWarnings(Array("org.wartremover.warts.Var")) // <why>` |
-|                                                  | `scalafix:off`, `scalafix:ok`                      | `// scalafix:ok DisableSyntax.var; <why>`                        |
-| shell (`sh` `bash` `bats`)                       | `shellcheck disable`                               | `# shellcheck disable=SC2086 # <why>`                            |
-| all but shell                                    | `qlty-ignore`                                      | `// qlty-ignore(eslint:camelcase): <why>`                        |
+| Language                                         | Marker                                                                     | Passes as                                                        |
+| ------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| JavaScript, TypeScript (`js` `ts` `vue` and kin) | `eslint-disable`, `-line`, `-next-line`                                    | `// eslint-disable-next-line no-console -- <why>`                |
+|                                                  | `oxlint-disable`, `-line`, `-next-line`                                    | `// oxlint-disable-next-line no-console -- <why>`                |
+|                                                  | `@ts-expect-error`                                                         | `// @ts-expect-error TS2345: <why>`                              |
+|                                                  | `@ts-ignore`, `@ts-nocheck`                                                | never                                                            |
+|                                                  | `Stryker disable`                                                          | `// Stryker disable next-line EqualityOperator: <why>`           |
+|                                                  | `it.skip`, `test.skip`, `describe.skip`, `xit`, `xdescribe`, `it.todo`     | `it.skip("…", …) // <why>`                                       |
+|                                                  | `.only` (`it.only`, `describe.only` and kin), `fit`, `fdescribe`           | never                                                            |
+| Python (`py` `pyi`)                              | `noqa`, `ruff: noqa`, `flake8: noqa`                                       | `# noqa: E501  # <why>`                                          |
+|                                                  | `type: ignore`                                                             | `# type: ignore[attr-defined]  # <why>`                          |
+|                                                  | `pyright: ignore`                                                          | `# pyright: ignore[reportAttributeAccessIssue]  # <why>`         |
+|                                                  | `pragma: no cover`, `pragma: no branch`                                    | `# pragma: no cover  # <why>`                                    |
+|                                                  | `@pytest.mark.skip`, `@pytest.mark.skipif`, `@pytest.mark.xfail`           | `@pytest.mark.skip(reason="<why>")`                              |
+|                                                  | `pytest.skip(`, `pytest.xfail(`                                            | `pytest.skip("<why>")`                                           |
+|                                                  | `@unittest.skip`, `@unittest.skipIf`, `@unittest.skipUnless`, `.skipTest(` | `@unittest.skip("<why>")`                                        |
+|                                                  | `@unittest.expectedFailure`                                                | `@unittest.expectedFailure  # <why>`                             |
+| Rust (`rs`)                                      | `#[allow]`, `#[expect]`, `#![allow]`, `#![expect]`                         | `#[allow(clippy::too_many_lines, reason = "<why>")]`             |
+|                                                  | `#[mutants::skip]`                                                         | `#[mutants::skip] // <why>`                                      |
+|                                                  | `#[ignore]`                                                                | `#[ignore = "<why>"]`                                            |
+| Scala (`scala` `sc` `sbt`)                       | `@nowarn`                                                                  | `@nowarn("cat=deprecation") // <why>`                            |
+|                                                  | `@SuppressWarnings`                                                        | `@SuppressWarnings(Array("org.wartremover.warts.Var")) // <why>` |
+|                                                  | `scalafix:off`, `scalafix:ok`                                              | `// scalafix:ok DisableSyntax.var; <why>`                        |
+|                                                  | munit `"…".ignore`, ScalaTest `ignore(` and `@Ignore`                      | `test("…".ignore) // <why>`                                      |
+|                                                  | munit `"…".only`                                                           | never                                                            |
+| shell (`sh` `bash` `bats`)                       | `shellcheck disable`                                                       | `# shellcheck disable=SC2086 # <why>`                            |
+| bats (`bats`, or a `bats` shebang)               | `skip`                                                                     | `skip "<why>"`                                                   |
+| all but shell                                    | `qlty-ignore`                                                              | `// qlty-ignore(eslint:camelcase): <why>`                        |
 
-- A marker with a reason field gives the reason there: ESLint's and oxlint's `--`, Rust's `reason = "…"`, Stryker's
-  `:`, scalafix's `;`, `qlty-ignore`'s long form, `@ts-expect-error`'s description. One without (`noqa`,
-  `type: ignore`, `pyright: ignore`, `pragma`, `shellcheck disable`, `@nowarn`, `@SuppressWarnings`,
-  `#[mutants::skip]`) takes a comment on the same line or a comment line just above.
+- A marker with a reason field gives the reason there: ESLint's and oxlint's `--`, Rust's `reason = "…"` and
+  `#[ignore = "…"]`, Stryker's `:`, scalafix's `;`, `qlty-ignore`'s long form, `@ts-expect-error`'s description,
+  pytest's `reason=` (or the first argument of `pytest.skip`, `pytest.xfail` and `@pytest.mark.skip`), unittest's
+  `reason` (the first argument of `skip` and `skipTest`, the second of `skipIf` and `skipUnless`), bats' argument. One
+  without (`noqa`, `type: ignore`, `pyright: ignore`, `pragma`, `shellcheck disable`, `@nowarn`,
+  `@SuppressWarnings`, `#[mutants::skip]`, the JavaScript and Scala skips, `@unittest.expectedFailure`) takes a
+  comment on the same line or a comment line just above; Playwright's `test.skip(<condition>, "<why>")` gives it as
+  its description.
 - Naming the rule: a blanket form fails (`# noqa`, `# type: ignore`, `/* eslint-disable */`, `shellcheck disable=all`,
   `Stryker disable all`, `qlty-ignore: eslint`). `@ts-expect-error` names the TypeScript error's code, and `pragma`
   and `#[mutants::skip]` have no rule to name.
+- The JavaScript skips include their kin: `.skipIf`, `.todo` and `.fixme` anywhere in a chain of `it`, `test`,
+  `describe`, `suite`, `context` or `specify`, and `xtest`, `xcontext`, `xspecify`; and the focus markers `.only` anywhere in such
+  a chain (`describe.only.each`, `test.describe.only`).
+- Skips and focus markers are code: one in a string or a comment is not read, nor is a name that only looks like one
+  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). A reason given as an argument is any argument
+  with text but `None`, a constant included (`skip "$TOOL_MISSING"`); a Python call over several lines is read whole.
+  `pytest.importorskip` is no marker: the module it names is its reason. A skip has no rule to name. A focus marker
+  never passes on new code, with a comment or without.
+- A test deleted outright, or rewritten to assert less, leaves no marker: that stays with the critic, and with a
+  mutation testing check where a repo has one.
 - `ast-grep-ignore` is not this check's: the `ast-grep` check bans it outright.
 
 ### New code

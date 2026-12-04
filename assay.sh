@@ -899,6 +899,13 @@ BEGIN {
   split("a b t n v f r", names, " ")
   for (i = 1; i <= 7; i++) escaped[names[i]] = sprintf("%c", i + 6)
   escaped["\""] = "\""; escaped["\\"] = "\\"
+  # What a line with a test marker holds, which spares the others a code view.
+  test_hint["py"] = "skip|xfail|expectedfailure"
+  test_hint["js"] = "only|skip|todo|fixme|fit|fdescribe|x(it|describe|test|context|specify)"
+  test_hint["rs"] = "ignore"
+  test_hint["scala"] = "only|ignore"
+  test_hint["bats"] = "skip"
+  py_call = "(mark\\.(skipif|skip|xfail)|pytest\\.(skip|xfail)|unittest\\.(skipif|skipunless|skip)|\\.skiptest)[ \t]*\\("
   bad = 0
 }
 
@@ -912,12 +919,16 @@ function ext_lang(p,   b, e) {
   if (e ~ /^(py|pyi)$/) return "py"
   if (e == "rs") return "rs"
   if (e ~ /^(scala|sc|sbt)$/) return "scala"
-  if (e ~ /^(sh|bash|bats)$/) return "sh"
+  if (e ~ /^(sh|bash)$/) return "sh"
+  if (e == "bats") return "bats"
   return ""
 }
+# The language of a shell script by its shebang: "bats" for a bats file, shell with test markers of its own.
 function shebang_lang(first) {
-  return (first ~ /^#![ \t]*[^ \t]*\/(env[ \t]+(-[^ \t]+[ \t]+)*)?((ba|da|k)?sh|bats)([ \t]|$)/) ? "sh" : ""
+  if (first !~ /^#![ \t]*[^ \t]*\/(env[ \t]+(-[^ \t]+[ \t]+)*)?((ba|da|k)?sh|bats)([ \t]|$)/) return ""
+  return (first ~ /\/(env[ \t]+(-[^ \t]+[ \t]+)*)?bats([ \t]|$)/) ? "bats" : "sh"
 }
+function hash_lang(lang) { return lang == "py" || lang == "sh" || lang == "bats" }
 # A path as diff_awk gives it, which git quotes C-style when it holds a control character, `"` or `\`.
 function unquote(p,   out, i, c) {
   if (p !~ /^".*"$/) return p
@@ -951,7 +962,7 @@ function removed_lang(p,   l, first) {
 function has_text(s) { return s ~ /[^[:space:][:punct:]]/ }
 # A comment line with text, in the language.
 function comment_line(lang, s) {
-  if (lang == "py" || lang == "sh") {
+  if (hash_lang(lang)) {
     if (s !~ /^[ \t]*#/ || s ~ /^[ \t]*#!/) return 0
     match(s, /#/)
   } else if (!match(s, /^[ \t]*(\/\/|\/\*|\*)/)) return 0
@@ -959,7 +970,7 @@ function comment_line(lang, s) {
 }
 # A comment with text in what is left of a line once its markers are cut out.
 function trailing_comment(lang, w) {
-  if (lang == "py" || lang == "sh") { if (!match(w, /#/)) return 0 }
+  if (hash_lang(lang)) { if (!match(w, /#/)) return 0 }
   else if (!match(w, /\/\/|\/\*/)) return 0
   return has_text(substr(w, RSTART + RLENGTH))
 }
@@ -976,7 +987,7 @@ function body(w, from,   s) {
 function add(M, label, key, named, reason, field,   j) {
   j = ++M["n"]
   M[j, "label"] = label; M[j, "key"] = label ":" key; M[j, "named"] = named
-  M[j, "reason"] = reason; M[j, "field"] = field; M[j, "banned"] = ""
+  M[j, "reason"] = reason; M[j, "field"] = field; M[j, "banned"] = ""; M[j, "form"] = ""
 }
 # cut(w): w with the last match blanked out, so that it is not found again and is no comment of its own.
 function cut(w, len) { return substr(w, 1, RSTART - 1) " " substr(w, RSTART + (len ? len : RLENGTH)) }
@@ -1004,8 +1015,184 @@ function scan_qlty(M, w, delim,   s, specs, why, at, len, named) {
   return w
 }
 
-# scan(lang, s, M): the suppressions in s, into M (see add). Returns how many.
-function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
+# code_view(lang, s, keep): s with the contents of its string literals turned to "x" (blanks kept) and, unless keep,
+# its comments to blanks; as long as s, so that a match in it is a match in s. Test markers are code: they are looked
+# for in it, never in a string or a comment. A string or a comment over several lines is not followed.
+function code_view(lang, s, keep,   out, n, i, c, q, e, t) {
+  out = ""; q = ""; n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (q != "") {
+      if (c == q) q = ""
+      else if (c == "\\" && i < n && !(q == "\047" && (lang == "sh" || lang == "bats"))) { c = "xx"; i++ }
+      else if (c !~ /[ \t]/) c = "x"
+      out = out c
+      continue
+    }
+    if (c == "\"" || (c == "\047" && lang != "rs" && lang != "scala") || (c == "`" && lang == "js")) { q = c; out = out c; continue }
+    # A character literal in Rust and Scala, where a lone quote is a lifetime or a symbol.
+    if (c == "\047" && match(substr(s, i), /^\047(\\.|[^\\\047])\047/)) {
+      out = out "\047" substr("xx", 1, RLENGTH - 2) "\047"; i += RLENGTH - 1
+      continue
+    }
+    e = 0
+    if (hash_lang(lang)) {
+      if (c == "#" && (lang == "py" || i == 1 || substr(s, i - 1, 1) ~ /[ \t;&|(]/)) e = n
+    } else if (c == "/" && substr(s, i + 1, 1) == "/") e = n
+    else if (c == "/" && substr(s, i + 1, 1) == "*") { e = index(substr(s, i + 2), "*/"); e = e ? i + e + 2 : n }
+    if (!e) { out = out c; continue }
+    t = substr(s, i, e - i + 1)
+    if (!keep) gsub(/./, " ", t)
+    out = out t; i = e
+  }
+  return out
+}
+# depth(c): how many more brackets c opens than it closes.
+function depth(c,   o) {
+  o = gsub(/[([{]/, "&", c)
+  return o - gsub(/[])}]/, "&", c)
+}
+# call_args(c, from): what the brackets that open at position from of c hold, up to the one that closes them (or the
+# end of c).
+function call_args(c, from,   d, i, ch) {
+  d = 0
+  for (i = from; i <= length(c); i++) {
+    ch = substr(c, i, 1)
+    if (ch ~ /[([{]/) d++
+    else if (ch ~ /[])}]/ && --d == 0) return substr(c, from + 1, i - from - 1)
+  }
+  return substr(c, from + 1)
+}
+# given(v): an argument that gives a reason: it has text, and is not None.
+function given(v) { v = trim(v); return has_text(v) && v != "none" }
+# arg_given(a, pos, kw): whether the arguments a (a code view) give a reason as their positional argument number pos
+# (none when 0) or as the keyword argument kw.
+function arg_given(a, pos, kw,   d, i, ch, cur, k, name) {
+  k = 0; d = 0; cur = ""; a = a ","
+  for (i = 1; i <= length(a); i++) {
+    ch = substr(a, i, 1)
+    if (ch ~ /[([{]/) d++
+    else if (ch ~ /[])}]/) d--
+    if (ch != "," || d != 0) { cur = cur ch; continue }
+    if (cur ~ /^[ \t]*[a-z_][a-z0-9_]*[ \t]*=([^=]|$)/) {
+      name = cur; sub(/^[ \t]*/, "", name); sub(/[ \t]*=.*/, "", name)
+      if (name == kw) { sub(/^[^=]*=/, "", cur); return given(cur) }
+    } else if (++k == pos) return given(cur)
+    cur = ""
+  }
+  return 0
+}
+# js_string(v): an argument that is a string literal.
+function js_string(v) { return trim(v) ~ /^["\047`]/ }
+# test_marker(M, label, reason, field, form, banned): one test marker, into M (see add). Test markers name no rule.
+function test_marker(M, label, reason, field, form, banned,   j) {
+  add(M, label, "", 1, reason, field)
+  j = M["n"]; M[j, "form"] = form; M[j, "banned"] = banned
+}
+function spaces(n) { return sprintf("%" n "s", "") }
+function focus_ban(label) {
+  return label " is not allowed: it runs this test or suite alone and silently drops the rest; remove it"
+}
+
+# scan_tests(lang, c, s, M, nf): the test markers in c, the code view of s, into M (see add): skips, which give a
+# reason, and focus markers, which never pass. nf: a comment on the line gives a reason, for a skip without a field.
+# Each marker found is blanked out of c, so that it is not found again.
+function scan_tests(lang, c, s, M, nf,   at, len, t, label, kind, a, i, why, segs, seg, nseg, focus, skip, q, form) {
+  # A blank in front, so that the left edge of a marker is always a character.
+  c = " " c; s = " " s
+  if (lang == "py") {
+    while (match(c, /[^a-z0-9_.](pytest\.)?mark\.(skipif|skip|xfail)|[^a-z0-9_.]pytest\.(skip|xfail)|[^a-z0-9_.]unittest\.(skipif|skipunless|skip|expectedfailure)|[]a-z0-9_)]\.skiptest/)) {
+      at = RSTART + 1; len = RLENGTH - 1
+      t = substr(c, at, len)
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      if (substr(c, at + len, 1) ~ /[a-z0-9_.]/) continue
+      if (t ~ /skiptest$/) { at += 1; len = 8; t = "skiptest" }
+      label = substr(s, at, len)
+      if (substr(c, at - 1, 1) == "@") label = "@" label
+      kind = t; sub(/^pytest\./, "", kind)
+      a = ""
+      if (match(substr(c, at + len), /^[ \t]*\(/)) a = call_args(c, at + len + RLENGTH - 1)
+      if (kind == "mark.skip") test_marker(M, label, arg_given(a, 1, "reason"), 1, "@pytest.mark.skip(reason=\"<why>\")")
+      else if (kind == "mark.skipif") test_marker(M, label, arg_given(a, 0, "reason"), 1, "@pytest.mark.skipif(sys.platform == \"win32\", reason=\"<why>\")")
+      else if (kind == "mark.xfail") test_marker(M, label, arg_given(a, 0, "reason"), 1, "@pytest.mark.xfail(reason=\"<why>\")")
+      else if (kind == "skip" || kind == "xfail") test_marker(M, label, arg_given(a, 1, "reason"), 1, "pytest." kind "(\"<why>\")")
+      else if (kind == "unittest.skip") test_marker(M, label, arg_given(a, 1, "reason"), 1, "@unittest.skip(\"<why>\")")
+      else if (kind == "unittest.skipif" || kind == "unittest.skipunless") test_marker(M, label, arg_given(a, 2, "reason"), 1, "@" substr(s, at, len) "(sys.platform == \"win32\", \"<why>\")")
+      else if (kind == "unittest.expectedfailure") test_marker(M, label, nf, 0, "@unittest.expectedFailure  # <why>")
+      else test_marker(M, label, arg_given(a, 1, "reason"), 1, "self.skipTest(\"<why>\")")
+    }
+  } else if (lang == "js") {
+    # A chain such as it.skip, describe.only.each or test.describe.skip.
+    while (match(c, /[^a-z0-9_$.](it|test|describe|suite|context|specify)(\.[a-z_$][a-z0-9_$]*)+/)) {
+      at = RSTART + 1; len = RLENGTH - 1
+      t = substr(c, at, len)
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      nseg = split(t, segs, ".")
+      focus = 0; skip = ""
+      for (i = 2; i <= nseg; i++) {
+        if (segs[i] == "only") focus = 1
+        else if (segs[i] ~ /^(skip|skipif|todo|fixme)$/ && skip == "") skip = segs[i]
+      }
+      label = substr(s, at, len)
+      if (focus) { test_marker(M, label, 0, 1, "", focus_ban(label)); continue }
+      if (skip == "") continue
+      why = nf
+      # test.skip(condition, "<why>") in Playwright: a description after a first argument that is no test name.
+      if (match(substr(c, at + len), /^[ \t]*\(/)) {
+        a = call_args(c, at + len + RLENGTH - 1)
+        if (split(a, segs, ",") >= 2 && !js_string(segs[1]) && js_string(segs[2]) && given(segs[2])) why = 1
+      }
+      form = label "(\"…\", …) // <why>"
+      if (skip == "skipif") form = label "(process.platform === \"win32\")(\"…\", …) // <why>"
+      if (skip == "todo") form = label "(\"…\") // <why>"
+      test_marker(M, label, why, 0, form)
+    }
+    while (match(c, /[^a-z0-9_$.](fit|fdescribe|xit|xdescribe|xtest|xcontext|xspecify)[ \t]*\(/)) {
+      at = RSTART + 1; t = substr(c, at, RLENGTH - 1); sub(/[ \t]*\($/, "", t); len = length(t)
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      label = substr(s, at, len)
+      if (t ~ /^f/) test_marker(M, label, 0, 1, "", focus_ban(label))
+      else test_marker(M, label, nf, 0, label "(\"…\", …) // <why>")
+    }
+  } else if (lang == "rs") {
+    while (match(c, /#\[[ \t]*ignore[ \t]*(=[ \t]*"[^"]*")?[ \t]*\]/)) {
+      t = substr(c, RSTART, RLENGTH); why = ""
+      c = substr(c, 1, RSTART - 1) spaces(RLENGTH) substr(c, RSTART + RLENGTH)
+      if (match(t, /"[^"]*"/)) why = substr(t, RSTART + 1, RLENGTH - 2)
+      test_marker(M, "#[ignore]", has_text(why), 1, "#[ignore = \"<why>\"]")
+    }
+  } else if (lang == "scala") {
+    # "<name>".only and "<name>".ignore in munit: options of a string literal.
+    while (match(c, /"[ \t]*\.[ \t]*(only|ignore)/)) {
+      at = RSTART; len = RLENGTH; t = substr(c, at, len)
+      c = substr(c, 1, at - 1) "\"" spaces(len - 1) substr(c, at + len)
+      if (substr(c, at + len, 1) ~ /[a-z0-9_]/) continue
+      if (t ~ /only$/) test_marker(M, ".only", 0, 1, "", focus_ban("test(\"…\".only)"))
+      else test_marker(M, ".ignore", nf, 0, "test(\"…\".ignore) // <why>")
+    }
+    # In ScalaTest, ignore("<name>") { … }, ignore should …, "<name>" ignore { … }, and the @Ignore annotation.
+    while (match(c, /[^a-z0-9_.]@?ignore([ \t]*\(|[ \t]+(should|must|can|in)([^a-z0-9_]|$)|[^a-z0-9_]|$)/)) {
+      at = RSTART + 1; t = substr(c, at, RLENGTH - 1)
+      match(t, /^@?ignore/); len = RLENGTH
+      c = substr(c, 1, at - 1) spaces(len) substr(c, at + len)
+      if (t ~ /^@/) test_marker(M, "@Ignore", nf, 0, "@Ignore // <why>")
+      else if (t ~ /^ignore([ \t]*[({]|[ \t]+(should|must|can|in)([^a-z0-9_]|$))/) test_marker(M, "ignore", nf, 0, "ignore(\"…\") { … } // <why>")
+    }
+  } else if (lang == "bats") {
+    # skip where a command starts, with its argument: the reason bats prints.
+    while (match(c, /(^[ \t]*|[;&|({][ \t]*|[ \t](then|do|else)[ \t]+)skip([ \t;&|)]|$)/)) {
+      t = substr(c, RSTART, RLENGTH); at = RSTART + index(t, "skip") - 1
+      why = substr(c, at + 4)
+      if (match(why, /[;&|)]/)) why = substr(why, 1, RSTART - 1)
+      c = substr(c, 1, at - 1) "    " substr(c, at + 4)
+      test_marker(M, "skip", has_text(why), 1, "skip \"<why>\"")
+    }
+  }
+}
+
+# scan(lang, s, M, cv, tv): the suppressions in s, into M (see add), test markers included. Returns how many. cv and
+# tv: the code views of s, without and with its comments (see code_view), when s joins several lines; computed otherwise.
+function scan(lang, s, M, cv, tv,   w, t, at, len, rules, why, label, j, k, same, c) {
   M["n"] = 0
   w = tolower(s)
   if (lang == "py") {
@@ -1027,7 +1214,7 @@ function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
       add(M, label, "", 1, 0, 0)
     }
     w = scan_qlty(M, w, "#")
-  } else if (lang == "sh") {
+  } else if (lang == "sh" || lang == "bats") {
     while (match(w, /#[ \t]*shellcheck[ \t]+([a-z]+=[^ \t]*[ \t]+)*disable=[^ \t]*/)) {
       t = substr(w, RSTART, RLENGTH); w = cut(w)
       rules = t; sub(/.*disable=/, "", rules)
@@ -1113,6 +1300,10 @@ function scan(lang, s, M,   w, t, at, len, rules, why, label, j, k, same, c) {
   # A marker without a reason field takes its reason from a comment left on the line.
   same = trailing_comment(lang, w)
   for (k = 1; k <= M["n"]; k++) if (!M[k, "field"]) M[k, "reason"] = same
+  if (tolower(s) ~ test_hint[lang]) {
+    if (cv == "") { cv = code_view(lang, tolower(s), 0); tv = code_view(lang, tolower(s), 1) }
+    scan_tests(lang, cv, s, M, same && trailing_comment(lang, tv))
+  }
   return M["n"]
 }
 
@@ -1141,21 +1332,28 @@ FNR == 1 {
 }
 lang == "" { next }
 {
-  line = $0; at = FNR; text = $0; fresh = isnew(n, FNR); w = tolower($0)
-  # An attribute or a block comment over several lines is read whole; it is new when any of its lines is.
+  line = $0; at = FNR; text = $0; fresh = isnew(n, FNR); w = tolower($0); cv = ""; tv = ""
+  # An attribute, a block comment or the call of a Python skip over several lines is read whole; it is new when any of its
+  # lines is.
+  multi = 0
   if ((lang == "rs" && w ~ /#!?\[[ \t]*(allow|expect)[ \t]*\(/ && w !~ /\)[ \t]*\]/) ||
-      (lang == "js" && w ~ /\/\*[ \t]*(eslint|oxlint)-disable/ && w !~ /\/\*[ \t]*(eslint|oxlint)-disable.*\*\//)) {
-    nxt = $0
+      (lang == "js" && w ~ /\/\*[ \t]*(eslint|oxlint)-disable/ && w !~ /\/\*[ \t]*(eslint|oxlint)-disable.*\*\//)) multi = 1
+  else if (lang == "py" && w ~ py_call && (d = depth(code_view(lang, w, 0))) > 0) multi = 2
+  if (multi) {
+    nxt = $0; cv = code_view(lang, w, 0); tv = code_view(lang, w, 1)
     for (j = 0; j < 50 && (getline nxt) > 0; j++) {
       text = text " " nxt
+      v = code_view(lang, tolower(nxt), 0)
+      cv = cv " " v; tv = tv " " code_view(lang, tolower(nxt), 1)
       if (isnew(n, FNR)) fresh = 1
-      if ((lang == "rs" && nxt ~ /\)[ \t]*\]/) || (lang == "js" && nxt ~ /\*\//)) break
+      if (multi == 1 && ((lang == "rs" && nxt ~ /\)[ \t]*\]/) || (lang == "js" && nxt ~ /\*\//))) break
+      if (multi == 2 && (d += depth(v)) <= 0) break
     }
     $0 = nxt
   }
   above = prev
   prev = $0
-  if (!fresh || scan(lang, text, M) == 0) next
+  if (!fresh || scan(lang, text, M, cv, tv) == 0) next
   checked_above = 0
   for (k = 1; k <= M["n"]; k++) {
     reason = M[k, "reason"]
@@ -1166,10 +1364,11 @@ lang == "" { next }
     if (M[k, "banned"] == "" && M[k, "named"] && reason) continue
     if (base[name, M[k, "key"]] > 0) { base[name, M[k, "key"]]--; continue }
     label = M[k, "label"]
+    f = (M[k, "form"] != "") ? M[k, "form"] : form_of(label)
     if (M[k, "banned"] != "") msg = M[k, "banned"]
-    else if (!M[k, "named"] && !reason) msg = label " names no rule and gives no reason; write it like: " form_of(label) (M[k, "field"] ? "" : " (or with the reason in a comment on the line above)")
-    else if (!M[k, "named"]) msg = label " names no rule; name the one it silences, like: " form_of(label)
-    else msg = label " gives no reason; give one, like: " form_of(label) (M[k, "field"] ? "" : " (or in a comment on the line above)")
+    else if (!M[k, "named"] && !reason) msg = label " names no rule and gives no reason; write it like: " f (M[k, "field"] ? "" : " (or with the reason in a comment on the line above)")
+    else if (!M[k, "named"]) msg = label " names no rule; name the one it silences, like: " f
+    else msg = label " gives no reason; give one, like: " f (M[k, "field"] ? "" : " (or in a comment on the line above)")
     printf "%s:%d: %s\n    %s\n", name, at, msg, trim(line)
     bad++
   }

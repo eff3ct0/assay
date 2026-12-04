@@ -61,7 +61,8 @@ What the analyzer returns about the code: a smell, duplication, complexity or a 
 A finding the change introduces: on new code, or with no counterpart at the base.
 
 **Suppression**:
-A comment or attribute in the code that silences a finding at that place.
+A comment or attribute in the code that silences a finding at that place; a marker that skips a test, which silences
+the test as a comment silences a lint, is one too.
 
 ## Verification
 

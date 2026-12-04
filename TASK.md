@@ -24,6 +24,6 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
 
 ## Remaining steps
 
-1. Implement in `assay.sh` (`suppressions_awk`), tests in `test/suppressions.bats`.
-2. README's table and the check's description, GLOSSARY's "Suppression".
+1. Done: `assay.sh` (`suppressions_awk`: `code_view`, `scan_tests`), tests in `test/suppressions.bats`.
+2. Done: README, GLOSSARY.
 3. `devenv test`, critic, PR with `Closes #36`.
