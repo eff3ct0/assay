@@ -5,7 +5,8 @@
 # check runs, which join the repo's devenv whether the check is on or not; those of a check off by default, only once
 # the repo turns it on. test/defaults/*.json hold the configuration these give, which nix/checks.nix compares with the
 # module's and the bats suite runs. The built-in checks, which every repo runs, and the opt-in ones, off until a repo
-# turns them on, are here; each language's, on when the repo enables the language, in languages/.
+# turns them on, are here; each language's, on when the repo enables the language, in languages/ (TypeScript's with
+# languages.javascript.enable).
 args@{
   config,
   lib,
@@ -15,22 +16,8 @@ let
   javascript = config.languages.javascript or { enable = false; };
   lean4 = config.languages.lean4 or { enable = false; };
 
-  # languages.javascript.directory (absolute, or relative to the devenv root, which is the repo root), relative to
-  # the repo root: "" at the root.
-  javascriptDir =
-    let
-      root = config.devenv.root;
-      dir = javascript.directory;
-      relative =
-        if dir == root then
-          ""
-        else if lib.hasPrefix "${root}/" dir then
-          lib.removePrefix "${root}/" dir
-        else
-          dir;
-      trimmed = lib.removeSuffix "/" (lib.removePrefix "./" relative);
-    in
-    if trimmed == "." then "" else trimmed;
+  # languages.javascript.directory, relative to the repo root: "" at the root.
+  javascriptDir = import ./languages/javascript-directory.nix { inherit config lib; };
 
   # Markdown and YAML in every repo; a JavaScript project's own files under its directory. TOML never: cargo and uv
   # write it. The scope lives here, not in a configuration file, so that it is the same wherever .oxfmtrc.json sits.
@@ -134,3 +121,4 @@ in
 // import ./languages/bash.nix args
 // import ./languages/python.nix args
 // import ./languages/scala.nix args
+// import ./languages/typescript.nix args

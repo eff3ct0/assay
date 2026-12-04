@@ -253,6 +253,10 @@ def validate:
   elif .rulePacks != null and ((.rulePacks | type) != "object" or
     any(.rulePacks | to_entries[]; (.key | test($name_re) | not) or (.value | text | not))) then
     fail("rulePacks must map pack names to directories")
+  elif .presetDirectories != null and ((.presetDirectories | type) != "object" or
+    any(.presetDirectories | to_entries[]; (.key | test($name_re) | not) or (.value | text | not)
+      or (.value | startswith("/")) or (.value | split("/") | any(IN("", ".", ".."))))) then
+    fail("presetDirectories must map preset names to directories under the repo root")
   else
     . as $c
     | reduce ($c.checks | keys[]) as $n (null;
@@ -279,6 +283,7 @@ def validate:
         else "" end | @sh))"),
   ((.languages // [])[] | "cfg_languages+=(\(@sh))"),
   ((.rulePacks // {}) | to_entries | sort_by(.key)[] | "pack_names+=(\(.key | @sh)) pack_dirs+=(\(.value | @sh))"),
+  ((.presetDirectories // {}) | to_entries[] | "preset_dirs[\(.key | @sh)]=\(.value | @sh)"),
   "config_loaded=1"
 JQ
 
@@ -296,6 +301,9 @@ loose_value=()
 cfg_languages=()
 pack_names=()
 pack_dirs=()
+# The directory, from the repo root, of a preset whose project is not at the root: typescript's is
+# languages.javascript.directory.
+declare -A preset_dirs=()
 config_loaded=0
 
 # Only ever called with ASSAY_CONFIG set: without it, main delegates.
@@ -1345,9 +1353,29 @@ preset_pinned() {
 	done
 }
 
+# preset_of <language>: sets preset_name to the preset of a language the repo's devenv enables, empty for none.
+# JavaScript's is typescript's, whose checks languages.javascript.enable turns on; languages.typescript alone turns on
+# none, and takes no preset.
+preset_name=
+preset_of() {
+	case $1 in
+	javascript) preset_name=typescript ;;
+	typescript) preset_name= ;;
+	*) preset_name=$1 ;;
+	esac
+}
+
+# preset_here <language>: sets here to the directory, from the root, that the language's preset writes into and whose
+# project it takes, with a trailing slash; empty for the root. typescript's is languages.javascript.directory.
+here=
+preset_here() {
+	here=${preset_dirs[$1]:-}
+	here=${here:+$here/}
+}
+
 # preset_applies <language>: whether the language's preset applies to the repo (the current directory, its root),
 # with applies_why set to what makes it apply. bash's applies once the repo tracks a shell script; python's once
-# pyproject.toml is at the root; scala's once build.sbt is.
+# pyproject.toml is at the root; scala's once build.sbt is; typescript's once package.json is in its directory.
 applies_why=
 preset_applies() {
 	case $1 in
@@ -1359,6 +1387,11 @@ preset_applies() {
 	scala)
 		sees_file build.sbt || return 1
 		applies_why="the repo has build.sbt"
+		;;
+	typescript)
+		preset_here typescript
+		sees_file "${here}package.json" || return 1
+		applies_why="the repo has ${here}package.json"
 		;;
 	*) return 1 ;;
 	esac
@@ -1472,6 +1505,8 @@ builtin_preset() {
 	find_presets
 	read_record
 	for lang in "${cfg_languages[@]}"; do
+		preset_of "$lang"
+		lang=$preset_name
 		preset_pinned "$lang"
 		if [ "$pinned" -eq 0 ] || [ -n "${recorded[$lang]+set}" ]; then continue; fi
 		if preset_applies "$lang"; then
@@ -1504,6 +1539,17 @@ preset_reads() {
 	python/.coveragerc)
 		reads=(.coveragerc)
 		section_reads=(setup.cfg 'coverage:*' tox.ini 'coverage:*' pyproject.toml tool.coverage)
+		;;
+	# oxlint, oxfmt and Vitest each read the first of their files that exists; Vitest reads vite.config.* when there is
+	# no vitest.config.*, so a Vite project's configuration keeps its plugins.
+	typescript/.oxlintrc.json) reads=(.oxlintrc.json .oxlintrc.jsonc oxlint.config.ts oxlint.config.mts) ;;
+	typescript/.oxfmtrc.json) reads=(.oxfmtrc.json .oxfmtrc.jsonc oxfmt.config.ts oxfmt.config.mts) ;;
+	typescript/vitest.config.ts)
+		reads=()
+		local name ext
+		for name in vitest.config vite.config; do
+			for ext in ts mts cts js mjs cjs; do reads+=("$name.$ext"); done
+		done
 		;;
 	*) reads=("$2") ;;
 	esac
@@ -1548,11 +1594,13 @@ same_content() {
 }
 
 # What `assay preset` did: lines for files, kept sections and dependency changes; diffs and instructions for manual
-# changes; whether a recorded preset version changed.
+# changes; whether a recorded preset version changed; the files the language being applied wrote where the repo had
+# none, from the root, which its package manager's failure removes again.
 preset_lines=()
 preset_shown=
 preset_todo=()
 record_changed=0
+preset_written=()
 
 # scalafmt_cli: the version of the scalafmt on the PATH, which fills .scalafmt.conf's `version` and its stamp, read by
 # read_scalafmt before any file of any preset is written, so that a missing scalafmt leaves the repo as it was.
@@ -1613,7 +1661,8 @@ preset_diff() {
 	awk '/^@@/ { on = 1 } on' "$3" || die "cannot read the comparison of $4"
 }
 
-# apply_preset <language>: apply the pinned files from the repo root and update the in-memory version record. A
+# apply_preset <language>: apply the pinned files from the preset's directory (preset_here: the repo root, or
+# typescript's languages.javascript.directory) and update the in-memory version record. A
 # missing file is written. On adoption, an existing file is kept and shown against the preset if they differ.
 # A section in another format is kept and shown the preset's contents or the changes to them. With an older version,
 # a file is merged three ways (git merge-file): the base is the recorded version's file, theirs the pinned one's, ours the
@@ -1662,15 +1711,15 @@ apply_preset() {
 				cat -- "$presets/$lang/$from/$f" >"$base" || die "cannot read $lang's preset $from"
 			fi
 			if [ -n "$from" ] && same_content "$base" "$theirs"; then continue; fi
-			preset_lines+=("kept $target")
+			preset_lines+=("kept $here$target")
 			changed=1
-			todo="$target holds what $lang's preset puts in $f, which it therefore does not write:"
+			todo="$here$target holds what $lang's preset puts in $here$f, which it therefore does not write:"
 			if [ -z "$from" ]; then
-				preset_shown+=$'\n'"--- $target, kept, against $lang's preset $to's $f (the + lines are the preset's)"$'\n'
+				preset_shown+=$'\n'"--- $here$target, kept, against $lang's preset $to's $f (the + lines are the preset's)"$'\n'
 				preset_shown+=$(sed 's/^/+/' -- "$theirs") || die "cannot read $theirs"
 				preset_todo+=("$todo extend it by hand to hold what $f holds (the + lines above), in its own syntax")
 			else
-				preset_shown+=$'\n'"--- $f, from $lang's preset $from to $to, for $target (the + lines are $to's)"$'\n'
+				preset_shown+=$'\n'"--- $f, from $lang's preset $from to $to, for $here$target (the + lines are $to's)"$'\n'
 				preset_shown+=$(preset_diff "$base" "$theirs" "$diff" "$lang's preset $from with $to") || finish 2
 				preset_todo+=("$todo make the change above to it by hand, in its own syntax")
 			fi
@@ -1678,29 +1727,30 @@ apply_preset() {
 			continue
 		fi
 		if absent "$target"; then
-			if [[ $target == */* ]]; then mkdir -p -- "${target%/*}" || die "cannot create ${target%/*}"; fi
-			cat -- "$theirs" >"$target" || die "cannot write $target"
-			preset_lines+=("wrote $target")
+			if [[ $target == */* ]]; then mkdir -p -- "${target%/*}" || die "cannot create $here${target%/*}"; fi
+			cat -- "$theirs" >"$target" || die "cannot write $here$target"
+			preset_lines+=("wrote $here$target")
+			preset_written+=("$here$target")
 			changed=1
 			continue
 		fi
-		[ -f "$target" ] || die "$target is not a file, and $lang's preset has one there"
+		[ -f "$target" ] || die "$here$target is not a file, and $lang's preset has one there"
 		if [ -z "$from" ]; then
-			preset_lines+=("kept $target")
+			preset_lines+=("kept $here$target")
 			changed=1
 			if same_content "$target" "$theirs"; then continue; fi
-			preset_shown+=$'\n'"--- $target, kept, against $lang's preset $to (the + lines are the preset's)"$'\n'
-			preset_shown+=$(preset_diff "$target" "$theirs" "$diff" "$target with $lang's preset") || finish 2
+			preset_shown+=$'\n'"--- $here$target, kept, against $lang's preset $to (the + lines are the preset's)"$'\n'
+			preset_shown+=$(preset_diff "$target" "$theirs" "$diff" "$here$target with $lang's preset") || finish 2
 			preset_shown+=$'\n'
-			todo="$target differs from $lang's preset $to: extend it by hand to hold what the preset holds (the + lines"
+			todo="$here$target differs from $lang's preset $to: extend it by hand to hold what the preset holds (the + lines"
 			preset_todo+=("$todo above), keeping what the repo needs of its own")
 			continue
 		fi
 		if [ "$from" = "$to" ]; then
 			if has_markers "$target" "$lang"; then
-				preset_lines+=("conflict $target")
+				preset_lines+=("conflict $here$target")
 				changed=1
-				preset_todo+=("$target holds the markers of a conflict with $lang's preset: resolve them")
+				preset_todo+=("$here$target holds the markers of a conflict with $lang's preset: resolve them")
 			fi
 			continue
 		fi
@@ -1722,14 +1772,14 @@ apply_preset() {
 				"$target" "$base" "$theirs" >"$merged" || rc=$?
 		fi
 		if [ "$rc" -eq 0 ] && same_content "$merged" "$target"; then continue; fi
-		if [ "$rc" -ge 128 ]; then die "git merge-file failed on $target (exit $rc)"; fi
-		cat -- "$merged" >"$target" || die "cannot write $target"
+		if [ "$rc" -ge 128 ]; then die "git merge-file failed on $here$target (exit $rc)"; fi
+		cat -- "$merged" >"$target" || die "cannot write $here$target"
 		changed=1
 		if [ "$rc" -eq 0 ]; then
-			preset_lines+=("merged $target")
+			preset_lines+=("merged $here$target")
 		else
-			preset_lines+=("conflict $target")
-			todo="$target conflicts with $lang's preset $to: resolve its markers (<<<<<<< the repo's lines, ||||||| $lang's"
+			preset_lines+=("conflict $here$target")
+			todo="$here$target conflicts with $lang's preset $to: resolve its markers (<<<<<<< the repo's lines, ||||||| $lang's"
 			preset_todo+=("$todo preset $from, >>>>>>> $lang's preset $to)")
 		fi
 	done <"$files"
@@ -1782,20 +1832,29 @@ manager_table=
 preset_manager() {
 	case $1 in
 	python) manager=uv ;;
+	typescript) manager=pnpm ;;
 	*) manager= ;;
 	esac
 	case $manager in
 	uv) manifest=pyproject.toml manager_init="uv init" manager_config=uv.toml manager_table='["tool","uv"]' ;;
+	pnpm) manifest=package.json manager_init="pnpm init" manager_config='' manager_table='' ;;
 	*) manifest='' manager_init='' manager_config='' manager_table='' ;;
 	esac
 }
 
 # dependency_name <spec>: sets dep_raw to the package a spec names, as written, and dep_name to it normalized as the
-# package manager compares names (uv: PEP 503, lowercase with runs of - _ . as one -). Returns 1 when it names none.
+# package manager compares names (uv: PEP 503, lowercase with runs of - _ . as one -; pnpm: npm's, scope included, as
+# written). Returns 1 when it names none.
 dep_raw=
 dep_name=
 dependency_name() {
 	case $manager in
+	pnpm)
+		local re='^((@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*)(@.+)?$'
+		[[ $1 =~ $re ]] || return 1
+		dep_raw=${BASH_REMATCH[1]}
+		dep_name=$dep_raw
+		;;
 	uv)
 		local re='^([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?)'
 		[[ $1 =~ $re ]] || return 1
@@ -1854,6 +1913,17 @@ project_dependencies() {
 			| join("\t")' \
 			<<<"$json" >"$specs" || die "cannot read the development dependencies in $manifest"
 		;;
+	# pnpm: devDependencies are the direct ones; peerDependencies, then dependencies and optionalDependencies, hold
+	# the package too, for the project's own use. Each as "<name>@<range>".
+	pnpm)
+		jq -r '
+			def specs($origin): to_entries[] | [$origin, "\(.key)@\(.value)"];
+			if type != "object" then error("not a JSON object") else . end
+			| ((.devDependencies // {} | specs("direct")), (.peerDependencies // {} | specs("peer")),
+			   (.dependencies // {}, .optionalDependencies // {} | specs("other")))
+			| join("\t")' \
+			"$manifest" >"$specs" 2>/dev/null || die "cannot read the dependencies in $here$manifest"
+		;;
 	esac
 	while IFS=$'\t' read -r origin spec; do
 		spec=${spec#"${spec%%[![:space:]]*}"}
@@ -1880,8 +1950,20 @@ intersect_uv_requirement() {
 }
 
 dependency_conflict() {
-	die "cannot apply preset requirement '$1' over '$2' in $manifest: $3;" \
-		"resolve the dev dependency in $manifest and retry assay preset"
+	die "cannot apply preset requirement '$1' over '$2' in $here$manifest: $3;" \
+		"resolve the dev dependency in $here$manifest and retry assay preset"
+}
+
+# pnpm_major_holds <existing> <preset spec>: the project's range for a package already keeps the major version a
+# preset spec `<name>@<major>` asks for (`^7.0.2`, `~7.1`, `7`, `7.x`), so that nothing is to upgrade. Returns 1 for
+# any other spec or range.
+pnpm_major_holds() {
+	local major range
+	[[ $2 =~ @([0-9]+)$ ]] || return 1
+	major=${BASH_REMATCH[1]}
+	dependency_name "$1" || return 1
+	range=${1#"$dep_raw@"}
+	[[ $range =~ ^[~^]?$major(\.[0-9x*]+)*$ ]]
 }
 
 # What plan_dependencies found to do for each language: the specs to add (one per line), the names to remove, and the
@@ -1907,14 +1989,20 @@ plan_dependencies() {
 	: >"$base"
 	if [ -n "$from" ] && [ "$from" != "$to" ]; then read_dependencies "$lang" "$from" "$base"; fi
 	if [ ! -s "$theirs" ] && [ ! -s "$base" ]; then return 0; fi
-	[ -f "$manifest" ] || die "$lang's preset adds development dependencies to $manifest, which the repo" \
+	[ -f "$manifest" ] || die "$lang's preset adds development dependencies to $here$manifest, which the repo" \
 		"does not have: create the project first ($manager_init)"
 	project_dependencies "$present"
 	while IFS=$'\t' read -r origin name existing; do
 		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
+		# pnpm: the devDependencies range, which pnpm add -D changes and leaves a peer range beside, stands for the
+		# package; a dependencies or optionalDependencies range, which pnpm add -D would remove, comes last and stands
+		# for it then, and keeps pnpm remove off it.
+		if [ "$manager" = pnpm ] && [ "${sources[$name]:-}" = direct ] && [ "$origin" = peer ]; then continue; fi
+		if [ "$origin" = other ]; then unset 'removable[$name]'; fi
 		have[$name]=$existing sources[$name]=$origin
-		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes.
-		if [ "$origin" != included ]; then removable[$name]=1; fi
+		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes;
+		# pnpm remove would remove a package from the project's own dependencies too.
+		if [ "$origin" = direct ] || [ "$origin" = legacy ]; then removable[$name]=1; fi
 		if [[ $existing != *';'* ]]; then unconditional[$name]=1; fi
 	done <"$present"
 	while IFS=$'\t' read -r name spec check; do before[$name]=$spec; done <"$base"
@@ -1936,6 +2024,14 @@ plan_dependencies() {
 					dependency_conflict "$spec" "$existing" "cannot safely combine the existing requirements"
 				fi
 				;;
+			# pnpm add -D replaces the range, and would move a package out of the project's own dependencies.
+			pnpm)
+				if pnpm_major_holds "$existing" "$spec"; then continue; fi
+				if [ "${sources[$name]}" != direct ]; then
+					dependency_conflict "$spec" "$existing" "the project depends on it outside devDependencies"
+				fi
+				combined=$spec
+				;;
 			esac
 			plan_add[$lang]+=$combined$'\n'
 			plan_lines[$lang]+="upgraded dependency $combined"$'\n'
@@ -1950,8 +2046,10 @@ plan_dependencies() {
 	plan_lines[$lang]=${plan_lines[$lang]:-}
 	plan_lines[$lang]=${plan_lines[$lang]%$'\n'}
 	if [ -n "${plan_lines[$lang]}" ] && ! PATH=$caller_path command -v "$manager" >/dev/null; then
+		local language=$lang
+		if [ "$lang" = typescript ]; then language=javascript; fi
 		die "cannot find $manager on the PATH, which adds $lang's development dependencies: turn on" \
-			"languages.$lang.$manager.enable in devenv.nix"
+			"languages.$language.$manager.enable in devenv.nix"
 	fi
 }
 
@@ -1981,12 +2079,19 @@ run_manager() {
 	shift 2
 	case $manager in
 	uv) argv=(uv "$what" --dev "$@") ;;
+	# pnpm add -D and pnpm remove, as devenv runs pnpm install: without a terminal to confirm a purge of node_modules.
+	pnpm)
+		argv=(pnpm "$what")
+		if [ "$what" = add ]; then argv+=(-D); fi
+		argv+=(--config.confirmModulesPurge=false "$@")
+		;;
 	esac
 	PATH=$caller_path "${argv[@]}" </dev/null >"$log" 2>&1 || rc=$?
 	[ "$rc" -eq 0 ] && return 0
 	cat -- "$log" >&2
-	if [ "$manager" = uv ] && [ "$what" = add ]; then
-		die "${argv[*]} failed (exit $rc): check the dependency constraints in $manifest and retry assay preset"
+	unwrite_preset
+	if [ "$what" = add ]; then
+		die "${argv[*]} failed (exit $rc): check the dependency constraints in $here$manifest and retry assay preset"
 	fi
 	die "${argv[*]} failed (exit $rc)"
 }
@@ -2157,6 +2262,13 @@ apply_settings() {
 		"as it was: make the project lock with them, as $manager's output says, and retry assay preset"
 }
 
+# unwrite_preset: remove the files this run wrote where the repo had none, so that a package manager's failure leaves
+# the repo without the preset's files, as before the run; a file it merged into stays merged.
+unwrite_preset() {
+	local f
+	for f in "${preset_written[@]}"; do rm -f -- "${root:?}/$f"; done
+}
+
 # write_record: recorded into the record, its keys sorted, as jq prints it (which is how oxfmt formats JSON).
 write_record() {
 	local lang json
@@ -2166,11 +2278,18 @@ write_record() {
 	printf '%s\n' "$json" >"$record_file" || die "cannot write $record_file"
 }
 
+# enter_preset <language>: the preset's directory (preset_here) as the current directory. Dies when it does not exist.
+enter_preset() {
+	preset_here "$1"
+	[ -d "$root/$here" ] || die "$1's preset writes into ${here%/}, which the repo does not have: create the project" \
+		"there first (languages.javascript.directory)"
+	cd -- "$root/$here" || die "cannot enter ${here%/}"
+}
+
 # assay preset [<language>...]: the pinned preset of each language named, or of every enabled language whose preset
-# applies, into the repo: its settings in the manifest (apply_settings), its development dependencies
-# (apply_dependencies), then its files (apply_preset), then the versions taken into the record. Exits 0 when everything
-# applied, 1 on a conflict, on a kept file or section that differs from the preset, or on a setting left to set by
-# hand.
+# applies, into the repo: its settings in the manifest (apply_settings), its files (apply_preset), then its development
+# dependencies (apply_dependencies), then the versions taken into the record. Exits 0 when everything applied, 1 on a
+# conflict, on a kept file or section that differs from the preset, or on a setting left to set by hand.
 cmd_preset() {
 	local arg lang d
 	local -a langs=() known=()
@@ -2204,6 +2323,8 @@ cmd_preset() {
 		done
 	else
 		for lang in "${cfg_languages[@]}"; do
+			preset_of "$lang"
+			lang=$preset_name
 			preset_pinned "$lang"
 			if [ "$pinned" -eq 0 ] || [ -n "${seen[$lang]:-}" ]; then continue; fi
 			seen[$lang]=1
@@ -2215,19 +2336,26 @@ cmd_preset() {
 		finish 0
 	fi
 	# Plan before writing: a missing manager or manifest, or a missing scalafmt, leaves the repo untouched. Execution is
-	# not transactional. Settings come first, so that the dependencies resolve under them.
+	# not transactional. Settings come first, so that the dependencies resolve under them; then a language's files, so
+	# that the package manager adds its dependencies under the preset's own configuration of it (pnpm-workspace.yaml's
+	# release-age cooldown); its failing removes the files this run wrote (unwrite_preset).
 	for lang in "${langs[@]}"; do
+		enter_preset "$lang"
 		plan_dependencies "$lang"
 		plan_settings "$lang"
 	done
+	cd -- "$root" || die "cannot go back to the repo root"
 	for lang in "${langs[@]}"; do
 		if [ "$lang" = scala ]; then read_scalafmt; fi
 	done
 	for lang in "${langs[@]}"; do
+		enter_preset "$lang"
+		preset_written=()
 		apply_settings "$lang"
-		apply_dependencies "$lang"
 		apply_preset "$lang"
+		apply_dependencies "$lang"
 	done
+	cd -- "$root" || die "cannot go back to the repo root"
 	if [ "$record_changed" = 1 ]; then
 		write_record
 		preset_lines+=("wrote $record_file")

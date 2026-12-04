@@ -184,5 +184,6 @@
         "threshold": 15
       }
     }
-  }
+  },
+  "presetDirectories": {}
 }

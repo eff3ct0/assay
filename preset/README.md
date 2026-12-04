@@ -10,10 +10,10 @@ the files from then on, and merges later versions in ([README.md](../README.md#a
   root. The language is assay's name for it, the one `.assay-preset.json` records (`bash`, enabled in devenv with
   `languages.shell.enable`).
 - `preset/<language>/<version>.dependencies`, beside it, holds the version's development dependencies, when it has
-  any: one per line, as the language's package manager adds it (`pytest`, `pytest>=9`), optionally followed by
-  `when <check> is on` for one only that check needs; a line starting with `#` is a comment. `assay preset` adds them
-  with the project's package manager (`preset_manager` in `assay.sh`: uv for Python), never by editing a manifest
-  itself.
+  any: one per line, as the language's package manager adds it (`pytest`, `pytest>=9`, `typescript@7`), optionally
+  followed by `when <check> is on` for one only that check needs; a line starting with `#` is a comment. `assay preset`
+  adds them with the project's package manager (`preset_manager` in `assay.sh`: uv for Python, pnpm for TypeScript),
+  never by editing a manifest itself.
 - `preset/<language>/<version>.manifest.toml`, beside it, holds the keys the version sets in the project's manifest
   (`pyproject.toml` for Python), when it sets any: a TOML fragment, each value that is not a table one setting
   (`[tool.uv]` `exclude-newer = "7 days"`). `assay preset` merges each one three ways, the recorded version's value as
@@ -48,6 +48,10 @@ tool's defaults.
 - Python's applies once `pyproject.toml` is at the root. Its files go at the root, where the tools run from.
 - Scala's applies once `build.sbt` is at the root (tracked, or untracked and not ignored, as its checks' `requires`
   finds it). Its files go at the root, where sbt and scalafmt read them.
+- TypeScript's is JavaScript's (`languages.javascript.enable`), and applies once `package.json` is in
+  `languages.javascript.directory`, the same way. Its files go there, where the tools run from and pnpm, tsgolint,
+  Vitest and oxfmt (through its nested lookup, from the root) read them; the module passes the directory to
+  `assay preset` in the configuration's `presetDirectories`.
 - A tool may read its configuration from elsewhere than the preset's file: another file first (shellcheck reads
   `shellcheckrc` where a directory has no `.shellcheckrc`; ruff reads `.ruff.toml` before `ruff.toml`), or a section of a
   file of another format (`[tool.ruff]`, `[tool.pyright]` or `[tool.coverage]` in `pyproject.toml`, `[coverage:*]` in
@@ -61,8 +65,9 @@ tool's defaults.
 1. Copy `preset/<language>/<N>/` to `<N + 1>/`, and `<N>.dependencies` and `<N>.manifest.toml` to
    `<N + 1>.dependencies` and `<N + 1>.manifest.toml` when there are, and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
 2. A file the new version drops stays in the repos that have it, which own it.
-3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats` and `test/devenv/scala.bats` are built from
-   the pinned version by `assay preset`, so assay's own tests prove what repos receive; adjust them with the change.
+3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats`, `test/devenv/scala.bats` and
+   `test/devenv/typescript.bats` are built from the pinned version by `assay preset`, so assay's own tests prove what
+   repos receive; adjust them with the change.
 4. A dependency the new version drops is removed from the projects that have it; one whose spec it changes is
    upgraded. For uv, direct version clauses are intersected and the project's extras kept. Where the change cannot
    safely update the existing requirement (such as marker variants), resolve it in `pyproject.toml` and rerun.
@@ -132,3 +137,38 @@ receiving every file git sees in one argument file, measured scalafmt at 0.65 to
 compilation at 7.17 s, scalafix at 3.47 s and tests with coverage at 6.09 to 10.10 s. The coverage run uses an in-memory task cache: after `clean`, restoring instrumented
 classes alone cannot restore their scoverage metadata. It runs `testFull` and maps each Cobertura class through the
 report's real source roots before diff-cover measures it.
+
+## TypeScript
+
+Version 1 applies with `languages.javascript.enable` and `package.json` in `languages.javascript.directory`, and
+writes there.
+
+- `tsconfig.json`: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`,
+  `noImplicitReturns`, `noFallthroughCasesInSwitch`, `allowUnreachableCode: false`, `isolatedModules`,
+  `verbatimModuleSyntax`, `forceConsistentCasingInFileNames`, `skipLibCheck`, `module: nodenext`, and
+  `types: ["node"]`: TypeScript 7 includes no `@types` package by itself, and `vitest.setup.ts` reads `process.env`.
+  It uses none of the options TypeScript 7 dropped (`baseUrl`).
+- `.oxlintrc.json`: Oxlint's `correctness` and `suspicious` categories at `error` on every file, in place of
+  eslint-plugin-sonarjs's rules (complexity is qlty's smells), without `no-underscore-dangle`, a naming rule that
+  would fail the `_` of an unused parameter; and on TypeScript files the rules of typescript-eslint's
+  `strictTypeChecked` (8.74) that Oxlint has, all but `no-unsafe-class-instance-assignment`, with its options, and the
+  four that its `eslint-recommended` turns on for TypeScript (`no-var`, `prefer-const`, `prefer-rest-params`,
+  `prefer-spread`). The type-aware ones run only in the `oxlint-type-aware` check. No stylistic rule.
+- `vitest.config.ts`: names `vitest.setup.ts` in `setupFiles`.
+- `vitest.setup.ts`: `fc.configureGlobal` with `seed` from `ASSAY_SEED` and `numRuns` from `ASSAY_CASES`, each when it
+  is set.
+- `.oxfmtrc.json`: `{ "sortPackageJson": false }` only: oxfmt sorts `package.json`'s keys by default, while pnpm,
+  `npm pkg` and `assay preset` append sections at the end.
+- `pnpm-workspace.yaml`: `minimumReleaseAge: 10080` and an empty `allowBuilds`
+  ([the cooldown](../README.md#typescript-and-pnpms-release-age-cooldown)).
+- Development dependencies (`1.dependencies`), through `pnpm add -D` into `devDependencies`: `typescript@7`,
+  `vitest`, `@vitest/coverage-v8`, `knip`, `fast-check`, `@types/node`; and `dependency-cruiser` while the
+  `dependency-cruiser` check is on. `oxlint-tsgolint` is not one: nixpkgs' oxlint brings the tsgolint it is built with,
+  and knip, which knows oxlint only as a dependency, would report it unused. No knip configuration.
+
+Every file is formatted as oxfmt formats it, and the `oxfmt` check passes over them in the fixture.
+
+`test/devenv/typescript.bats` builds the fixture from `pnpm init` and the preset. Measured once on the fixture with its
+module and test (hyperfine, 10 runs, warm), the type-aware check took 0.11 s (oxlint 1.91, tsgolint 7.0.2006), where
+ESLint 10.15 with typescript-eslint 8.74's `strictTypeChecked` and `projectService` took 0.92 s and `tsc --noEmit`
+(TypeScript 6.0.3, the newest typescript-eslint takes) 0.48 s: 1.40 s for the two checks it replaces.

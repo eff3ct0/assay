@@ -61,7 +61,7 @@ EOF
 	# The same module with each language's default checks alone, without the built-in ones.
 	export ASSAY_LANGUAGES=$BATS_FILE_TMPDIR/assay-languages
 	copy_assay "$ASSAY_LANGUAGES"
-	echo 'args: import ./languages/nix.nix args // import ./languages/bash.nix args // import ./languages/python.nix args' \
+	echo 'args: import ./languages/nix.nix args // import ./languages/bash.nix args // import ./languages/python.nix args // import ./languages/typescript.nix args' \
 		>"$ASSAY_LANGUAGES/devenv/defaults.nix"
 	git -C "$ASSAY_LANGUAGES" commit --quiet -am "the languages' default checks alone"
 	# The same module shipping the rule pack of assay's tests, demo, as a pack of its own.
@@ -77,7 +77,8 @@ setup() {
 }
 
 # consumer [assay source]: a repo whose devenv.yaml imports assay/devenv (plus git-hooks, which devenv 2.4.0
-# needs), as the current directory. Its devenv.nix is written with devenv_nix.
+# needs), as the current directory, with the flake's nixpkgs, or NIXPKGS_URL's when it is set. Its devenv.nix is
+# written with devenv_nix.
 consumer() {
 	mkdir "$T/repo"
 	cd "$T/repo" || return 1
@@ -85,7 +86,7 @@ consumer() {
 	cat >devenv.yaml <<EOF
 inputs:
   nixpkgs:
-    url: github:NixOS/nixpkgs/$NIXPKGS_REV
+    url: ${NIXPKGS_URL:-github:NixOS/nixpkgs/$NIXPKGS_REV}
   git-hooks:
     url: github:cachix/git-hooks.nix/$git_hooks_rev
     inputs:

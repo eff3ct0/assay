@@ -57,6 +57,40 @@ untimed() { sed -E 's/ [0-9]+\.[0-9]{2}s/ Ns/g' <<<"$output"; }
 	[ "$stderr" = "assay: check 'import-linter' is off in this repo" ]
 }
 
+@test "with JavaScript on, --list adds TypeScript's checks: oxlint and knip fast, dependency-cruiser fast and off, three full" {
+	local_repo
+	builtin_checks javascript
+	run --separate-stderr "$assay" check --list
+	[ "$status" -eq 0 ]
+	[ "$output" = "$(printf '%s\n' 'actionlint (fast)' 'agents-md (fast)' 'ast-grep (fast)' 'commit-trailers (fast)' \
+		'dependency-cruiser (fast, off)' findings 'gitleaks (fast)' 'knip (fast)' 'lean (off)' osv-scanner-typescript \
+		'oxfmt (fast)' 'oxlint (fast)' oxlint-type-aware 'preset (fast)' 'suppressions (fast)' 'tla (off)' vitest)" ]
+}
+
+@test "without package.json in languages.javascript.directory, TypeScript's checks are skipped and listed" {
+	local_repo
+	local setup n
+	# A package.json at the root is not frontend/'s.
+	echo '{}' >package.json
+	for setup in javascript-frontend javascript; do
+		builtin_checks "$setup"
+		if [ "$setup" = javascript ]; then rm package.json; fi
+		local requires=package.json
+		if [ "$setup" = javascript-frontend ]; then requires=frontend/package.json; fi
+		run --separate-stderr "$assay" check --base HEAD knip osv-scanner-typescript oxlint oxlint-type-aware vitest
+		echo "$output"
+		[ "$status" -eq 0 ]
+		for n in knip osv-scanner-typescript oxlint oxlint-type-aware vitest; do
+			[[ $output == *$'\n'"  skipped: $n (no $requires)"$'\n'* ]]
+			[[ $output == *$'\n'"skip $n (no $requires)"* ]]
+		done
+		[ "${lines[-1]%% in *}" = "5 checks passed (5 skipped)" ]
+	done
+	run --separate-stderr "$assay" check --base HEAD dependency-cruiser
+	[ "$status" -eq 2 ]
+	[ "$stderr" = "assay: check 'dependency-cruiser' is off in this repo" ]
+}
+
 @test "a repo in shape passes every built-in check; without workflows actionlint is skipped" {
 	shaped_repo
 	builtin_checks plain

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# A stand-in for pnpm in the CLI's tests: `pnpm add -D --config.confirmModulesPurge=false <spec>...` and
+# `pnpm remove --config.confirmModulesPurge=false <name>...` append a line to PNPM_STUB_CALLS (the directory it runs in
+# from the repo root, `.` at the root, then its arguments) and, when PNPM_STUB_SEEN is set, a line to it with the
+# minimumReleaseAge that pnpm-workspace.yaml holds at that moment (`none` without one). Then it edits package.json the
+# way pnpm writes it: add sets each spec's package in devDependencies to the spec's range, `^1.0.0` for a bare name
+# and `^<major>.0.0` for `<name>@<major>`; remove deletes each name from devDependencies and dependencies. With
+# PNPM_STUB_FAIL set, it fails as a resolution does: exit 1, with a message, changing nothing.
+set -euo pipefail
+
+here=$(git rev-parse --show-prefix)
+echo "${here:-./} $*" >>"${PNPM_STUB_CALLS:?}"
+if [ -n "${PNPM_STUB_SEEN:-}" ]; then
+	seen=none
+	if [ -f pnpm-workspace.yaml ]; then
+		seen=$(awk -F': *' '$1 == "minimumReleaseAge" { print $2 }' pnpm-workspace.yaml)
+	fi
+	echo "${seen:-none}" >>"$PNPM_STUB_SEEN"
+fi
+if [ $# -lt 2 ] || { [ "$1" != add ] && [ "$1" != remove ]; }; then
+	echo "pnpm stub: unexpected arguments: $*" >&2
+	exit 64
+fi
+command=$1
+shift
+if [ "$command" = add ]; then
+	if [ "${1:-}" != -D ]; then
+		echo "pnpm stub: unexpected arguments: add $*" >&2
+		exit 64
+	fi
+	shift
+fi
+if [ "${1:-}" != --config.confirmModulesPurge=false ] || [ $# -lt 2 ]; then
+	echo "pnpm stub: unexpected arguments: $command $*" >&2
+	exit 64
+fi
+shift
+if [ -n "${PNPM_STUB_FAIL:-}" ]; then
+	echo "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for typescript@7" >&2
+	exit 1
+fi
+[ -f package.json ] || {
+	echo "ERR_PNPM_NO_PKG_MANIFEST  No package.json found in $PWD" >&2
+	exit 1
+}
+
+for arg; do
+	if [ "$command" = add ]; then
+		if [[ $arg =~ ^(@?[^@]+)@(.+)$ ]]; then
+			name=${BASH_REMATCH[1]} range=${BASH_REMATCH[2]}
+			if [[ $range =~ ^[0-9]+$ ]]; then range="^$range.0.0"; fi
+		else
+			name=$arg range=^1.0.0
+		fi
+		jq --arg n "$name" --arg r "$range" '.devDependencies[$n] = $r' package.json >package.json.next
+	else
+		jq --arg n "$arg" 'del(.devDependencies[$n], .dependencies[$n])' package.json >package.json.next
+	fi
+	mv package.json.next package.json
+done

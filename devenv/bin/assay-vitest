@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# assay-vitest <dir>: TypeScript's test check, run from the JavaScript project's directory. Runs Vitest once, with
+# --passWithNoTests, under V8 coverage over every JavaScript and TypeScript source of the project (--coverage.include),
+# so that the files no test imports are reported at 0%, and writes its LCOV report to <dir>/lcov.info. Vitest leaves
+# the tests, its configuration and its setup files out of the report. LCOV's paths are Vitest's, relative to the
+# project's directory: in a project below the repo root they are made relative to the root, as diff-cover reads them.
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+	echo "usage: assay-vitest <dir>" >&2
+	exit 2
+fi
+if ! command -v vitest >/dev/null; then
+	echo "vitest is not on the PATH: assay preset typescript adds it to the project's development dependencies, which" \
+		"pnpm install puts in node_modules (languages.javascript.pnpm.install.enable)"
+	exit 127
+fi
+out=$(realpath -m "$1")
+prefix=$(git rev-parse --show-prefix)
+
+vitest=(vitest run --passWithNoTests --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov
+	"--coverage.reportsDirectory=$out" '--coverage.include=**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}')
+echo "\$ ${vitest[*]}"
+"${vitest[@]}"
+
+if [ -n "$prefix" ] && [ -f "$out/lcov.info" ]; then
+	# A relative path gets the project's directory in front; an absolute one stays.
+	awk -v prefix="$prefix" 'index($0, "SF:") == 1 && substr($0, 4, 1) != "/" { $0 = "SF:" prefix substr($0, 4) } { print }' \
+		"$out/lcov.info" >"$out/lcov.info.next"
+	mv -- "$out/lcov.info.next" "$out/lcov.info"
+fi
