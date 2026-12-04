@@ -94,7 +94,8 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   `assay check`: the built-in checks, and Nix's and bash's, which assay enables: nixfmt, statix, deadnix, nixf-tidy,
   shellcheck, shfmt, `nix flake check`, and `bats` over every tracked `.bats` file (`test/` and `test/devenv/`)
   under kcov, with coverage of the branch's new lines. It needs the network and takes about three minutes, plus a
-  minute or more for each `lake check` that `test/lean.bats` runs (six, each on a tree it has not audited yet).
+  minute or more for each `lake check` that `test/lean.bats` runs on a tree it has not audited yet (two: the fixture's
+  first run and the axiom audit's failures; its other tests that change `lean/` pass `lake check` through a stub).
   While working, `devenv shell -- assay check [--fast] [<check>...]`; `git commit` runs `assay check --fast`.
 - `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with stubs for `devenv`,
   `uv` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the hits log

@@ -8,7 +8,9 @@ source "${BATS_TEST_DIRNAME:?}/helpers.bash"
 # that it is a total order, and its vectors; test/version.bats, which replays them with jq. The tests that run Lean
 # need the real one, 4.35.0 or later, with a C compiler (for the vectors executable) and bubblewrap (lake check's
 # sandbox): assay's devenv brings them to its bats check; elsewhere (the flake's dev shell and sandbox, whose nixpkgs
-# has an older Lean) those tests are skipped. And the report of changed theorem statements, which reads text only.
+# has an older Lean) those tests are skipped. lake check runs for real twice, on the fixture as it is and on the
+# axioms it must reject; the other tests that change lean/ stub it (lake_check_passes). And the report of changed
+# theorem statements, which reads text only.
 
 # lean_missing: why the real Lean cannot run here, or nothing.
 lean_missing() {
@@ -66,6 +68,19 @@ has() {
 	fi
 }
 
+# lake_check_passes: puts first on the PATH a lake that runs the real one for everything but `lake check`, which passes
+# at once. lake check replays all of Lean's core, a minute or more on each tree it has not audited: the tests whose
+# change reaches lean/ but not the axioms use it, and the real one runs only where its verdict is what they prove.
+lake_check_passes() {
+	local real
+	real=$(command -v lake)
+	mkdir -p "$T/bin"
+	printf '%s\n' "#!$BASH" 'if [ "${1:-}" = check ]; then echo "stub: lake check passes"; exit 0; fi' \
+		"exec '$real' \"\$@\"" >"$T/bin/lake"
+	chmod +x "$T/bin/lake"
+	PATH=$T/bin:$PATH
+}
+
 # theorem <text>: append a declaration to the reference's module.
 theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 
@@ -86,39 +101,32 @@ theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 	[ "$log" = "$first" ]
 }
 
-@test "a sorry fails the build and the axiom audit, naming the module" {
+# One tree, one lake check: a sorry in a module of its own, which the build fails on; an axiom of the package and
+# native_decide in the reference's, which the build passes, so that only the audit names that module.
+@test "a sorry fails the build and the axiom audit; an axiom of the package and native_decide pass the build and fail the audit; each names its axiom, theorem and module" {
 	lean_repo
-	theorem 'theorem cmp_total (a b : List Nat) : Proofs.Version.cmp a b ≠ .eq ∨ a = b := by sorry'
-	check_lean 1
-	[[ $log == *"warning: Proofs/Version.lean:"*": declaration uses \`sorry\`"* ]]
-	has "build: lake build --wfail exit 1"
-	[[ $log == *"Axiom 'sorryAx' is not permitted; it is used by 'cmp_total'"* ]]
-	has "axioms: lake check exit 1"
-	[ "${log##*$'\n'}" = "failing module: Proofs.Version" ]
-}
-
-@test "a theorem proved by an axiom of the package fails the axiom audit, naming the axiom and the theorem" {
-	lean_repo
+	printf '%s\n' 'import Proofs.Version' '' \
+		'theorem cmp_total (a b : List Nat) : Proofs.Version.cmp a b ≠ .eq ∨ a = b := by sorry' >lean/Proofs/Sorry.lean
+	echo 'import Proofs.Sorry' >>lean/Proofs.lean
 	theorem 'axiom everything_holds : ∀ p : Prop, p'
 	theorem 'theorem cmp_lt (a b : List Nat) : Proofs.Version.cmp a b = .lt := everything_holds _'
-	check_lean 1
-	has "error: Axiom 'everything_holds' is not permitted; it is used by 'cmp_lt'"
-	has "axioms: lake check exit 1"
-	[[ $log != *"build: "* ]]
-	[ "${log##*$'\n'}" = "failing module: Proofs.Version" ]
-}
-
-@test "a theorem proved by native_decide fails the axiom audit" {
-	lean_repo
 	theorem 'theorem cmp_small : Proofs.Version.cmp [1, 9] [1, 10] = .lt := by native_decide'
 	check_lean 1
-	has "error: Axiom 'cmp_small._native.native_decide.ax_1_1' is not permitted; it is used by 'cmp_small'"
+	[[ $log == *"warning: Proofs/Sorry.lean:"*": declaration uses \`sorry\`"* ]]
+	has "build: lake build --wfail exit 1"
+	has "- Proofs.Sorry"
+	[[ $log != *"- Proofs.Version"* ]]
+	# One error lists them all, the first on its own line.
+	has "error: Axiom 'sorryAx' is not permitted; it is used by 'cmp_total'"
+	has "Axiom 'everything_holds' is not permitted; it is used by 'cmp_lt'"
+	has "Axiom 'cmp_small._native.native_decide.ax_1_1' is not permitted; it is used by 'cmp_small'"
 	has "axioms: lake check exit 1"
-	[ "${log##*$'\n'}" = "failing module: Proofs.Version" ]
+	[ "${log#*$'\n'failing module: }" = $'Proofs.Sorry\nfailing module: Proofs.Version' ]
 }
 
 @test "the reference changed without regenerating the vectors fails on the stale file, with the command that writes them" {
 	lean_repo
+	lake_check_passes
 	sed -i 's/let parts := \[0, 9, 10\]/let parts := [0, 1, 9, 10]/' lean/Proofs/Version.lean
 	check_lean 1
 	has "vectors: lean/vectors/Version.jsonl is stale: the reference computes other vectors"
@@ -155,6 +163,7 @@ theorem() { printf '\n%s\n' "$1" >>lean/Proofs/Version.lean; }
 
 @test "an abstracts path that does not exist fails the links, and so does the comment that names the module" {
 	lean_repo
+	lake_check_passes
 	sed -i 's/^-- assay: abstracts version.sh$/-- assay: abstracts nope.sh/' lean/Proofs/Version.lean
 	check_lean 1
 	has "links: lean/Proofs/Version.lean abstracts nope.sh, which is not a file git sees"
@@ -417,5 +426,30 @@ LEAN
 	run --separate-stderr "$assay" check --base HEAD
 	echo "$output"
 	[ "${lines[1]}" = "  statement changed: Proofs.Hash.len_le" ]
+	[[ ${lines[2]} == "ok   demo "* ]]
+}
+
+@test "a # command ends a statement only where it starts a line, indented or not: a variable named as a command under a prefix notation is part of it" {
+	statements
+	cat >lean/Proofs/Time.lean <<'LEAN'
+prefix:max "#" => List.length
+
+theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h
+
+namespace N
+  theorem eqn : ∀ n : Nat, n * 0 = 0
+    | 0 => rfl
+    | _ + 1 => rfl
+
+  #eval let x := 1; x
+end N
+LEAN
+	git add lean
+	git commit --quiet -m time
+	sed -i 's/^theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t := h$/theorem len_time (time t : List Nat) (h : #time ≤ #t) : #time ≤ #t + 1 := Nat.le_succ_of_le h/; s/^    | _ + 1 => rfl$/    | _ + 1 => by simp/' \
+		lean/Proofs/Time.lean
+	run --separate-stderr "$assay" check --base HEAD
+	echo "$output"
+	[ "${lines[1]}" = "  statement changed: Proofs.Time.len_time" ]
 	[[ ${lines[2]} == "ok   demo "* ]]
 }

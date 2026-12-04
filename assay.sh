@@ -553,6 +553,10 @@ END {
   # A line that starts with |, marked \001 before it: it ends an equation-style statement (`theorem t : ∀ n, … | 0 =>
   # …`). The mark is dropped from a statement that goes on past it, so that `:\n  |a| ≤ b` and `: |a| ≤ b` compare equal.
   gsub(/\n[ \t]*\|/, "\n\001|", out)
+  # A # that starts a line, after any indentation, marked \002 before it: only there can it be one of Lean's commands
+  # (#eval, #check, …), which end a statement. Elsewhere it is a term's, as with a prefix notation over a variable
+  # named as a command (`h : #time ≤ #t`).
+  gsub(/\n[ \t]*#/, "\n\002#", out)
   gsub(/[[:space:]]+/, " ", out)
   out = " " out " "
   # The blocks open at each point, each closed by its own end: a namespace names its theorems, a section or a mutual
@@ -572,14 +576,15 @@ END {
     if (substr(name, 1, 7) == "_root_.") { name = substr(name, 8); prefix = "" }
     full = prefix name
     # The statement: up to the first := or where, else up to an equation's first |, else up to the next declaration
-    # or command. A # stops it only as one of Lean's commands (#eval, #check, …), not as a prefix notation (#s).
+    # or command. A # stops it only as one of Lean's commands (#eval, #check, …) that starts a line, not as a prefix
+    # notation (#s, #time).
     stop = length(out) + 1
-    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|#(eval!?|check|check_failure|print|reduce|synth|exit|guard|guard_expr|guard_msgs|help|where|version|simp|conv|norm_num|find|lint|time)|@\[)( |$)/)) stop = RSTART
+    if (match(out, / (where|theorem|lemma|def|abbrev|instance|example|axiom|structure|inductive|class|namespace|section|mutual|end|open|variable|universe|set_option|attribute|noncomputable|private|protected|opaque|irreducible_def|partial|unsafe|macro|macro_rules|syntax|notation|infix|infixl|infixr|elab|termination_by|decreasing_by|\002#(eval!?|check|check_failure|print|reduce|synth|exit|guard|guard_expr|guard_msgs|help|where|version|simp|conv|norm_num|find|lint|time)|@\[)( |$)/)) stop = RSTART
     p = index(out, ":=")
     if (p > 0 && p < stop) stop = p
     else { p = index(out, "\001"); if (p > 0 && p < stop) stop = p }
     statement = substr(out, 1, stop - 1)
-    gsub(/\001/, "", statement)
+    gsub(/[\001\002]/, "", statement)
     gsub(/^ +| +$/, "", statement)
     # <Module>.<name>, without repeating the module when the namespace already names it.
     key = (substr(full, 1, length(module) + 1) == module ".") ? full : module "." full
