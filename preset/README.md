@@ -20,9 +20,11 @@ the files from then on, and merges later versions in ([README.md](../README.md#a
   the base: a key the manifest lacks, or holds at the base's value, is set, then the package manager locks the project
   with it (`uv lock`), before any dependency is added; one the repo holds at another value is kept and shown; one a
   later version drops stays. assay writes a key on its own line, in place of the key's line, under the table's header
-  line or in a new table at the manifest's end, and checks that the manifest then reads as before with that key set;
-  where it cannot (the table written with dotted keys, a value over several lines), or where uv reads `uv.toml` in place
-  of `[tool.uv]`, it shows the key for a person to set.
+  line, or in a new table at the manifest's end (also when only the headers of its subtables, such as
+  `[tool.uv.sources]`, declare it), and checks that the manifest then reads as before with that key set; where it
+  cannot (the table written with dotted keys, a value over several lines), it shows the key for a person to set. A
+  root `uv.toml`, which uv reads in place of `[tool.uv]`, stands for that table: a key it lacks is shown, never
+  written.
 - The highest version is the pinned one: what a repo gets from the version of assay its `devenv.lock` pins.
 - Every version stays, so that a repo at any of them merges the pinned one in three ways, with its recorded version
   as the base, without network.

@@ -43,8 +43,14 @@ p3rkins, verbatim: «si algun agente necesita preguntarme algo, que haga lo que 
   lockfile matches. `uv lock` failing restores the manifest and exits 2 with uv's output.
 - The preset's version goes to 2: files and dependencies are version 1's.
 
+- A `[tool.uv]` that only subtable headers declare (`[tool.uv.sources]`, `[[tool.uv.index]]`) gets its own header
+  after them; yq accepts a table declared twice, which TOML forbids, so assay appends one only when every key of the
+  table has a subtable header. A root `uv.toml` is read in place of `[tool.uv]`: a key it already holds is not shown.
+- Scope: the issue's triage called it "one line in the preset"; the preset's version going up by one, as the acceptance
+  criteria ask, needs a mechanism to merge a key into `pyproject.toml`, which assay did not have. Recorded in the PR.
+
 ## Remaining steps
 
-1. Done when checked: code in `assay.sh`, `preset/python/2*`, stub `uv lock`, tests in `test/preset-python.bats`
-   and `test/devenv/python.bats`, docs (README, preset/README.md, GLOSSARY if needed).
-2. Run `bats test`, the devenv tests for Python, `devenv test`; critic; PR `Closes #38`.
+1. Done: code, tests, docs, PR #61. First critic: Done and Differential failed (subtables-only `[tool.uv]`, `uv.toml`
+   already holding the key, CRLF, `docs/adoption.md`, `UV_STUB_FAIL`'s old meaning; `nix flake check` unrun). Fixed.
+2. Recheck critic on those failures and the fix's diff; then remove this file and report.

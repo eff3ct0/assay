@@ -174,8 +174,8 @@ versions in. assay injects no configuration at run time.
   `pyproject.toml`'s `[tool.uv]`). A key the manifest lacks, or holds at the recorded version's value, is set on a line
   of its own, then the package manager locks the project with it (`uv lock`), so that the dependencies resolve under it;
   its failing puts the manifest back and exits 2 with its output. A key the repo holds at another value is kept and
-  shown, as is one assay cannot place (a table written with dotted keys) and, since uv then ignores `[tool.uv]`, every
-  one while the repo has a `uv.toml`: exit 1, once.
+  shown, as is one assay cannot place (a table written with dotted keys) and, when the repo has a `uv.toml`, which uv
+  reads in place of `[tool.uv]`, one that file lacks: exit 1, once.
 - Development dependencies come next, with the project's own package manager, so that they land in its manifest and
   lockfile (Python: `uv add --dev`, into `[dependency-groups] dev`). A dependency the project lacks is added; one whose
   spec the preset changed since the recorded version is upgraded (added again with the new spec); one the preset

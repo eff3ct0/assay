@@ -1766,20 +1766,21 @@ preset_span() {
 # them to the project's manifest and lockfile with that package manager, never by editing a file itself.
 
 # preset_manager <language>: sets the manager (empty for languages without managed dependencies), its manifest,
-# initialization command, and the file at the root it reads its settings from in place of the manifest's (uv reads
-# uv.toml before pyproject.toml's [tool.uv]).
+# initialization command, and the file at the root it reads its settings from in place of the manifest's table
+# (uv reads uv.toml in place of pyproject.toml's [tool.uv]), with that table's path as JSON.
 manager=
 manifest=
 manager_init=
 manager_config=
+manager_table=
 preset_manager() {
 	case $1 in
 	python) manager=uv ;;
 	*) manager= ;;
 	esac
 	case $manager in
-	uv) manifest=pyproject.toml manager_init="uv init" manager_config=uv.toml ;;
-	*) manifest='' manager_init='' manager_config='' ;;
+	uv) manifest=pyproject.toml manager_init="uv init" manager_config=uv.toml manager_table='["tool","uv"]' ;;
+	*) manifest='' manager_init='' manager_config='' manager_table='' ;;
 	esac
 }
 
@@ -2006,9 +2007,10 @@ read_settings() {
 # and value as JSON, its table's header line and its own line as TOML, and the repo's line for a kept one (empty when
 # it has none); and the lines `assay preset` prints for them.
 declare -A settings_plan=() settings_lines=()
+# toml_key_jq: jq's key, a TOML key as TOML writes it: bare, or quoted.
+toml_key_jq='def key: if test("^[A-Za-z0-9_-]+$") then . else tojson end;'
 # shellcheck disable=SC2016 # jq's $variables, not the shell's
-settings_jq='
-def key: if test("^[A-Za-z0-9_-]+$") then . else tojson end;
+settings_jq=$toml_key_jq'
 def line($k; $v): ($k | key) + " = " + ($v | tojson);
 inputs as $t
 | (first($base[] | select(.path == $t.path)) // null) as $b
@@ -2022,10 +2024,10 @@ inputs as $t
 
 # plan_settings <language>: what the settings of the language's pinned preset change in the project's manifest,
 # worked out before anything is written. Nothing when the recorded version is the pinned one. When the manager reads
-# its settings from its own file (uv.toml), every setting is to set there by hand. Dies when one is to be written and
-# the package manager, which then locks the project, is missing.
+# its settings from its own file (uv.toml), that file stands for the manifest's table, and every setting it lacks is to
+# set there by hand. Dies when one is to be written and the package manager, which then locks the project, is missing.
 plan_settings() {
-	local lang=$1 theirs base json='{}'
+	local lang=$1 theirs base json config
 	preset_manager "$lang"
 	[ -n "$manager" ] || return 0
 	preset_span "$lang"
@@ -2036,7 +2038,13 @@ plan_settings() {
 	[ -s "$theirs" ] || return 0
 	: >"$base"
 	if [ -n "$span_from" ]; then read_settings "$lang" "$span_from" "$base"; fi
-	if absent "$manager_config"; then toml_json json "$manifest"; fi
+	if absent "$manager_config"; then
+		toml_json json "$manifest"
+	else
+		toml_json config "$manager_config"
+		json=$(jq -n --argjson c "$config" --argjson t "$manager_table" 'null | setpath($t; $c)') ||
+			die "cannot read $manager_config"
+	fi
 	settings_plan[$lang]=$(jq -n -r --argjson m "$json" --slurpfile base "$base" "$settings_jq" "$theirs") ||
 		die "cannot compare $manifest with $lang's preset $span_to"
 	if [[ $'\n'${settings_plan[$lang]} == *$'\nset\t'* ]] && absent "$manager_config" &&
@@ -2058,34 +2066,48 @@ setting_shown() {
 
 # write_setting <table> <line> <path> <value>: the line in place of the key's own line when the manifest's table holds
 # the key, under the table's header line when the table lacks it, or with the table at the manifest's end when the
-# manifest has none of it. Returns 1, leaving the manifest as it was, unless the manifest then reads as before with that
-# one key set.
+# manifest has none of it, or has it only through the headers of its subtables ([tool.uv.sources], [[tool.uv.index]]).
+# Returns 1, leaving the manifest as it was, unless the manifest then reads as before with that one key set.
 write_setting() {
-	local before after next last mode
+	local before after next mode children out
+	local -a found
 	tmp_file next
 	toml_json before "$manifest"
-	mode=$(jq -r --argjson p "$3" 'if (try getpath($p[:-1]) catch 0) == null then "append"
-		elif (try getpath($p) catch null) != null then "replace" else "insert" end' <<<"$before") ||
-		die "cannot read $manifest"
-	if [ "$mode" = append ]; then
-		last=$(tail -c 1 -- "$manifest") || die "cannot read $manifest"
-		{
-			cat -- "$manifest"
-			# A manifest without a final newline gets one before the table.
-			if [ -n "$last" ]; then echo; fi
-			printf '\n%s\n%s\n' "$1" "$2"
-		} >"$next" || die "cannot write $next"
-	else
-		# Lines compare without their blanks, and a header line without its comment. The values go through the
-		# environment, where awk leaves their backslashes alone.
-		table=$1 line=$2 key="${2%% = *}=" mode=$mode awk '
-			BEGIN { table = ENVIRON["table"]; line = ENVIRON["line"]; key = ENVIRON["key"]; mode = ENVIRON["mode"] }
-			{ h = $0; gsub(/[ \t]/, "", h) }
-			h ~ /^\[/ { sub(/#.*/, "", h); inside = (h == table) }
-			!done && inside && mode == "insert" && h == table { print; print line; done = 1; next }
-			!done && inside && mode == "replace" && index(h, key) == 1 { print line; done = 1; next }
-			{ print }' "$manifest" >"$next" || die "cannot read $manifest"
-	fi
+	# The mode, then for a table with no such key the table's own keys, as TOML writes them.
+	out=$(jq -r --argjson p "$3" "$toml_key_jq"'
+		(try getpath($p[:-1]) catch 0) as $t
+		| if $t == null then "append"
+		  elif (try getpath($p) catch null) != null then "replace"
+		  elif ($t | type) == "object" then "insert", ($t | keys_unsorted[] | key)
+		  else "insert" end' <<<"$before") || die "cannot read $manifest"
+	mapfile -t found <<<"$out"
+	mode=${found[0]}
+	children=$(printf '%s\n' "${found[@]:1}")
+	# Lines compare without their blanks, and a header line without its comment; a line written takes the CRLF ending
+	# of the line it goes beside. The values go through the environment, where awk leaves their backslashes alone.
+	table=$1 line=$2 key="${2%% = *}=" mode=$mode children=$children awk '
+		BEGIN {
+			table = ENVIRON["table"]; line = ENVIRON["line"]; key = ENVIRON["key"]; mode = ENVIRON["mode"]
+			n = split(ENVIRON["children"], kids, "\n"); body = substr(table, 2, length(table) - 2)
+		}
+		{ h = $0; gsub(/[ \t\r]/, "", h); cr = $0 ~ /\r$/ ? "\r" : "" }
+		h ~ /^\[/ {
+			sub(/#.*/, "", h); inside = (h == table); s = h; sub(/^\[\[?/, "", s)
+			for (i = 1; i <= n; i++) {
+				if (index(s, body "." kids[i]) == 1 && substr(s, length(body) + length(kids[i]) + 2, 1) ~ /[.\]]/) seen[i] = 1
+			}
+		}
+		!done && inside && mode == "insert" && h == table { print; print line cr; done = 1; next }
+		!done && inside && mode == "replace" && index(h, key) == 1 { print line cr; done = 1; next }
+		{ print }
+		END {
+			# A table that only its subtables declare takes a header of its own after them.
+			if (mode == "insert" && !done && n > 0) {
+				for (i = 1; i <= n; i++) if (!seen[i]) exit
+				mode = "append"
+			}
+			if (mode == "append") { print ""; print table; print line }
+		}' "$manifest" >"$next" || die "cannot read $manifest"
 	after=$(yq -p toml -o json . "$next" 2>/dev/null) || return 1
 	jq -e -n --argjson b "$before" --argjson a "$after" --argjson p "$3" --argjson v "$4" \
 		'($b | setpath($p; $v)) == $a' >/dev/null || return 1
@@ -2107,7 +2129,7 @@ apply_settings() {
 		key="$manifest $table ${line%% = *}"
 		if ! absent "$manager_config"; then
 			todo="$manager_config holds $manager's settings, which it reads in place of $manifest's $table: set the + lines"
-			setting_shown "$manager_config" "$todo above in it by hand, in its own syntax" "" "$table" "$line"
+			setting_shown "$manager_config" "$todo above in it by hand, in its own syntax" "$ours" "$table" "$line"
 		elif [ "$action" = kept ]; then
 			todo="$key differs from $lang's preset $span_to: set it by hand to the preset's (the + line above), or keep"
 			setting_shown "$key" "$todo the repo's" "$ours" "$table" "$line"
@@ -2116,7 +2138,7 @@ apply_settings() {
 			written=1
 		else
 			todo="assay cannot write $line into $manifest $table, as it writes only under the table's own header line:"
-			setting_shown "$key" "$todo set it by hand" "" "$table" "$line"
+			setting_shown "$manifest $table" "$todo set it by hand" "" "$table" "$line"
 		fi
 	done <<<"${settings_plan[$lang]}"
 	[ -n "$written" ] || return 0

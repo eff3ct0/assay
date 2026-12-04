@@ -398,17 +398,55 @@ EOF
 	output_is "python's preset 2: up to date"
 }
 
+@test "a [tool.uv] that only its subtables declare gets its own header after them; one declared by dotted keys does not" {
+	python_repo
+	printf '%s\n' '' '[tool.uv.sources]' 'demo = { workspace = true }' '' '[[tool.uv.index]]' 'name = "local"' \
+		'url = "https://example.com/simple"' >>pyproject.toml
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	[ "${lines[4]}" = "$cooldown_line" ]
+	sed -n '/^url = /,/^exclude-newer/p' pyproject.toml >"$T/uv"
+	holds "$T/uv" 'url = "https://example.com/simple"' '' '[tool.uv]' 'exclude-newer = "7 days"'
+	holds "$UV_STUB_CALLS" lock 'add --dev pytest coverage hypothesis deptry'
+	cd "$T" && mv work subtables
+	python_repo
+	{ echo 'tool.uv.sources.demo = { workspace = true }' && cat pyproject.toml; } >"$T/p"
+	cat "$T/p" >pyproject.toml
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 1 ]
+	[ "${lines[4]}" = 'kept pyproject.toml [tool.uv]' ]
+	run ! grep -q exclude-newer pyproject.toml
+}
+
+@test "a manifest with CRLF line endings gets the cooldown with its own line ending" {
+	python_repo
+	printf '%s\r\n' '' '[tool.uv]' 'package = true' >>pyproject.toml
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	[ "${lines[4]}" = "$cooldown_line" ]
+	grep -qx $'exclude-newer = "7 days"\r' pyproject.toml
+}
+
 @test "a [tool.uv] assay cannot extend, or a uv.toml, leaves the cooldown to set by hand, with exit 1" {
 	python_repo
 	{ echo 'tool.uv.package = true' && cat pyproject.toml; } >"$T/p" && cat "$T/p" >pyproject.toml
 	run --separate-stderr "$assay" preset
 	echo "$output"
 	[ "$status" -eq 1 ]
-	[ "${lines[4]}" = 'kept pyproject.toml [tool.uv] exclude-newer' ]
+	[ "${lines[4]}" = 'kept pyproject.toml [tool.uv]' ]
 	[ "${lines[-1]}" = "assay cannot write exclude-newer = \"7 days\" into pyproject.toml [tool.uv], as it writes only under the table's own header line: set it by hand" ]
 	run ! grep -q exclude-newer pyproject.toml
 	holds "$UV_STUB_CALLS" 'add --dev pytest coverage hypothesis deptry'
 	cd "$T" && mv work dotted
+	python_repo
+	printf '%s\n' 'exclude-newer = "7 days"' >uv.toml
+	run --separate-stderr "$assay" preset
+	[ "$status" -eq 0 ]
+	[[ $output != *exclude-newer* && $output != *uv.toml* ]]
+	cd "$T" && mv work uv-toml-set
 	python_repo
 	printf '%s\n' 'native-tls = true' >uv.toml
 	local path
@@ -424,6 +462,13 @@ EOF
 	[ "${lines[-1]}" = "uv.toml holds uv's settings, which it reads in place of pyproject.toml's [tool.uv]: set the + lines above in it by hand, in its own syntax" ]
 	run ! grep -q exclude-newer pyproject.toml uv.toml
 	holds "$UV_STUB_CALLS" 'add --dev pytest coverage hypothesis deptry'
+	# A uv.toml with a cooldown of its own shows it beside the preset's.
+	cd "$T" && mv work uv-toml
+	python_repo
+	printf '%s\n' 'exclude-newer = "3 days"' >uv.toml
+	run --separate-stderr "$assay" preset
+	[ "$status" -eq 1 ]
+	[[ $output == *$'\n--- uv.toml, kept, against python\'s preset 2 (the + lines are the preset\'s)\n-exclude-newer = "3 days"\n+[tool.uv]\n'* ]]
 }
 
 @test "uv lock failing with the cooldown puts pyproject.toml back and exits 2 before any dependency, file or record" {

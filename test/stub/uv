@@ -3,7 +3,8 @@
 # line to UV_STUB_CALLS (their arguments). add and remove then edit pyproject.toml's [dependency-groups] dev the way uv
 # writes it, one spec per line: add appends each spec, replacing a line of the same name; remove deletes the lines of
 # each name. Names are compared as written. lock changes nothing. With UV_STUB_FAIL set to a command (add, remove or
-# lock), that command fails as a resolution does: exit 1, with a message, changing nothing.
+# lock), that command fails as a resolution does: exit 1, with a message, changing nothing; set to anything else, every
+# command does.
 set -euo pipefail
 
 echo "$*" >>"${UV_STUB_CALLS:?}"
@@ -11,7 +12,8 @@ if [ "$*" != lock ] && { [ $# -lt 3 ] || [ "$2" != --dev ] || { [ "$1" != add ] 
 	echo "uv stub: unexpected arguments: $*" >&2
 	exit 64
 fi
-if [ "${UV_STUB_FAIL:-}" = "$1" ]; then
+fail=${UV_STUB_FAIL:-}
+if [ -n "$fail" ] && { [ "$fail" = "$1" ] || ! [[ $fail =~ ^(add|remove|lock)$ ]]; }; then
 	echo "error: No solution found when resolving dependencies" >&2
 	exit 1
 fi
