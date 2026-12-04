@@ -78,3 +78,8 @@ records the triage. Open a pull request that says `Closes #36` and leave it read
     scope), and that look-up makes a file with thousands of such calls slow (30 s for 6,000). Left open as a
     documented limit in README and the PR, per the orchestrator's last-round instruction; open decision for p3rkins.
     This file stays: no critic has passed.
+13. p3rkins: «quita la excepción del fit local, una ronda más con crítico». Done: the `call` rule has no
+    declaration exception, so every call of `fit`, `xit` or kin is a marker, a local helper of that name included
+    (README says such a helper takes another name). Test "ast-grep: a description is its own call's, .each and
+    template reasons count, a declared fit is still a marker, JSX text no reason" (fails at 1c78c9e). Remaining: this
+    round's critic, then one recheck; remove this file once a critic passes.

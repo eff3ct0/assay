@@ -325,11 +325,12 @@ one), each in a form that passes:
 - Scala's include ScalaTest's `ignore("…")`, `ignore should …` (and `must`, `can`, `in`) and `"…" ignore { … }`, and
   munit's options after others (`"…".tag(Slow).ignore`, `"…".tag(Slow).only`) or of `new TestOptions("…")`.
 - Skips and focus markers are code: one in a string or a comment is not read, nor is a name that only looks like one
-  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`). In JavaScript and TypeScript (`js` `jsx` `mjs`
-  `cjs` `ts` `tsx` `mts` `cts`), ast-grep's parser finds them, so strings, comments, regex literals, templates and
-  JSX are told from code as the language does, and a chain split over lines (`it` / `.only(`) is one marker; the
-  check runs ast-grep from outside the repo, so the repo's own `sgconfig.yml` does not apply, and exits 127 without
-  ast-grep, which every repo's devenv has. Elsewhere, and in `vue` and `svelte` files, a lexer reads them: it follows
+  (ZIO's `.ignore`, `model.fit(`, a custom `@pytest.mark.skip_slow`); a call of `fit`, `xit` or kin is a marker even
+  where the file declares a function of that name, so such a helper takes another name. In JavaScript and TypeScript
+  (`js` `jsx` `mjs` `cjs` `ts` `tsx` `mts` `cts`), ast-grep's parser finds them, so strings, comments, regex literals,
+  templates and JSX are told from code as the language does, and a chain split over lines (`it` / `.only(`) is one
+  marker; the check runs ast-grep from outside the repo, so the repo's own `sgconfig.yml` does not apply, and exits 127
+  without ast-grep, which every repo's devenv has. Elsewhere, and in `vue` and `svelte` files, a lexer reads them: it follows
   block comments, triple-quoted strings and templates over several lines (not heredocs), and code written to look
   like an open comment or string to it hides what follows, in plain sight of a reviewer. A reason given as an argument
   is any argument with text but `None`, a constant included (`skip "$TOOL_MISSING"`). The arguments of a Python call
@@ -345,10 +346,6 @@ one), each in a form that passes:
     it starts on is.
   - Optional chaining (`it?.only`) and aliases (`import { it as t }`, then `t.only`) are not read as markers, nor
     `from unittest import skip` then `@skip(…)`.
-  - A file that declares a function or variable named `fit`, `fdescribe`, `xit` or kin anywhere, in any scope (a
-    local helper `const fit = …`, or an unused `let fit;`), has no marker of that name: every call of it in the file
-    passes, a real focus included. Scopes are not followed, and the look-up runs once per call: a file with thousands
-    of such calls takes tens of seconds.
 - A test deleted outright, or rewritten to assert less, leaves no marker: that stays with the critic, and with a
   mutation testing check where a repo has one.
 - `ast-grep-ignore` is not this check's: the `ast-grep` check bans it outright.

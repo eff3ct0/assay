@@ -714,7 +714,7 @@ d.test.cts:1: xit'
 	[[ $stderr == *"cannot find ast-grep on the PATH"* ]]
 }
 
-@test "ast-grep: a description is its own call's, .each and template reasons count, a local fit and JSX text are no marker" {
+@test "ast-grep: a description is its own call's, .each and template reasons count, a declared fit is still a marker, JSX text no reason" {
 	start
 	cat >a.test.ts <<'EOF'
 test.skip(cond, "why"); test.skip("b", () => {});
@@ -724,6 +724,7 @@ xdescribe.each([1])("b", () => {});
 EOF
 	printf '%s\n' 'it.skip("a", () => render(<a>see http://example.com</a>));' >b.test.jsx
 	printf '%s\n' 'const fit = (block: HTMLElement) => block;' 'fit(document.body);' >readme.ts
+	printf '%s\n' 'function helper() { let fit; }' 'fit("focused", () => {});' 'xit("skipped", () => {});' >c.test.js
 	sup
 	[ "$status" -eq 1 ]
 	found=$(problems)
@@ -731,7 +732,10 @@ EOF
 	expected='a.test.ts:1: test.skip
 a.test.ts:3: fit
 a.test.ts:4: xdescribe
-b.test.jsx:1: it.skip'
+b.test.jsx:1: it.skip
+c.test.js:2: fit
+c.test.js:3: xit
+readme.ts:2: fit'
 	[ "$actual" = "$expected" ]
 }
 
