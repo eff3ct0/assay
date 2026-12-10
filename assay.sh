@@ -1994,14 +1994,14 @@ plan_dependencies() {
 	project_dependencies "$present"
 	while IFS=$'\t' read -r origin name existing; do
 		if [ -n "${have[$name]+set}" ]; then multiple[$name]=1; fi
-		# pnpm: the devDependencies range, which pnpm add -D changes and leaves a peer range beside, stands for the
-		# package; a dependencies or optionalDependencies range, which pnpm add -D would remove, comes last and stands
-		# for it then, and keeps pnpm remove off it.
+		# pnpm: pnpm remove would remove a package from every list that holds it, so one any list but
+		# devDependencies holds is never removed. The devDependencies range, which pnpm add -D changes and leaves a
+		# peer range beside, stands for the package; a dependencies or optionalDependencies range, which pnpm add -D
+		# would remove, comes last and stands for it then.
+		if [ "$origin" = peer ] || [ "$origin" = other ]; then unset 'removable[$name]'; fi
 		if [ "$manager" = pnpm ] && [ "${sources[$name]:-}" = direct ] && [ "$origin" = peer ]; then continue; fi
-		if [ "$origin" = other ]; then unset 'removable[$name]'; fi
 		have[$name]=$existing sources[$name]=$origin
-		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes;
-		# pnpm remove would remove a package from the project's own dependencies too.
+		# uv remove --dev removes from the dev group and the legacy list, never from a group the dev group includes.
 		if [ "$origin" = direct ] || [ "$origin" = legacy ]; then removable[$name]=1; fi
 		if [[ $existing != *';'* ]]; then unconditional[$name]=1; fi
 	done <"$present"

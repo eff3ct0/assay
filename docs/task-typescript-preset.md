@@ -43,6 +43,8 @@ Later, from the coordinator, verbatim:
 > commit y repórtalo como decisión abierta. No fusiones. Informe final en español, con el veredicto del crítico tal
 > cual.
 
+Then p3rkins, verbatim, on the last critic's two failures: «arregla los fallos 1 y 2 como recomiendas».
+
 The spec is issue #8 (`gh issue view 8 --comments`, and its body with `gh issue view 8`).
 
 ## Facts checked against the tools (2026-12-04)
@@ -93,7 +95,8 @@ vitest 5.1.2, knip 6.48.0 (6.51.1 held back by the cooldown), fast-check 4.11.0,
    (README), and the fixture drops it, as the adopting repos have none.
 8. pnpm upgrades: a preset spec `<name>@<major>` leaves a `devDependencies` range within that major alone, upgrades
    one outside it, and is refused for a package in the project's own `dependencies` or `optionalDependencies` (or
-   only in `peerDependencies`); a `peerDependencies` range beside a `devDependencies` one is left alone.
+   only in `peerDependencies`); a `peerDependencies` range beside a `devDependencies` one is left alone. `pnpm remove`
+   deletes a package from every list, so it runs only on a package `devDependencies` alone holds.
 9. The fixture uses the nixpkgs of assay's `devenv.lock` (devenv-nixpkgs), not the flake's, whose oxlint 1.65 has
    tsgolint 0.23.
 
@@ -113,9 +116,6 @@ with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (Typ
       settings, then its files, then its dependencies. 05cb9e8 is `2bd9dcb` after the rebase.
 - [x] One critic on `2bd9dcb` and the README commit `6edf917` (the last round): `6edf917` passes; `2bd9dcb` fails
       Done (Resume, Verbatim and Differential pass). Open for p3rkins, unfixed, as the rules leave no more rounds.
-- Open: README's "`pnpm remove` removes only what `devDependencies` holds" (and decision 8 here) is false: real pnpm
-  12.9.0's `pnpm remove` also deletes a `peerDependencies` entry, and a package in both `devDependencies` and
-  `peerDependencies` is still removable, so a later preset version that drops it would delete the peer entry too
-  (latent: only version 1 exists). Already so before `2bd9dcb`.
-- Open, minor: "which `pnpm add -D` would move or drop" is wrong for `peerDependencies`; pnpm keeps a peer-only entry.
-- Keep this file until p3rkins decides.
+- [x] p3rkins, verbatim: «arregla los fallos 1 y 2 como recomiendas». Both fixed: a package in `peerDependencies` is
+      never removed (test added), and README's two sentences corrected, checked against pnpm 12.9.0.
+- [ ] One critic on that fix. It passes: remove this file. It fails: record it in a commit and report it to p3rkins.

@@ -192,11 +192,12 @@ versions in. assay injects no configuration at run time.
   constraints and keeps its extras. Ambiguous upgrades (such as marker variants) need manual resolution. For pnpm, a
   package in any of `package.json`'s dependency lists counts as present; a preset spec that names a major version
   (`typescript@7`) upgrades a `devDependencies` range outside that major and leaves one within it (`^7.0.2`, `~7.1`,
-  `7.x`) alone, and is refused (exit 2) for a package the project lists only in `dependencies`, `optionalDependencies`
-  or `peerDependencies`, which `pnpm add -D` would move or drop; one in `devDependencies` and `peerDependencies` is
-  taken by its `devDependencies` range, while one also in `dependencies` or `optionalDependencies` is refused all the
-  same, and never removed;
-  `pnpm remove` removes only what `devDependencies` holds.
+  `7.x`) alone. Outside that major, it is refused (exit 2) for a package the project lists only outside
+  `devDependencies`: in `dependencies` or `optionalDependencies`, which `pnpm add -D` would move it out of, or in
+  `peerDependencies`, the range the project asks of its users, which pnpm would keep beside a new `devDependencies`
+  range and assay leaves to the project. One in `devDependencies` and `peerDependencies` is taken by its `devDependencies` range; one also in
+  `dependencies` or `optionalDependencies` is refused all the same. `pnpm remove` deletes a package from every list
+  that holds it, so a package any list but `devDependencies` holds is never removed.
   Planning errors leave the manifest and record unchanged; a package manager failure exits 2 with its output, and
   removes the files this run wrote for that language where the repo had none (a file it merged into stays merged).
 - A file the repo lacks is written from the pinned preset.

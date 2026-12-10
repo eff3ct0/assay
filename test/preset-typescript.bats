@@ -211,6 +211,21 @@ typescript_version_2() {
 	[ ! -s "$PNPM_STUB_CALLS" ]
 }
 
+@test "a package in devDependencies and peerDependencies is never removed, as pnpm remove would drop its peer range" {
+	typescript_repo
+	jq '.devDependencies = {"knip": "^6.0.0"} | .peerDependencies = {"knip": ">=5"}' package.json >package.json.next
+	mv package.json.next package.json
+	"$assay" preset >/dev/null
+	typescript_version_2 typescript@7 vitest @vitest/coverage-v8 fast-check @types/node
+	: >"$PNPM_STUB_CALLS"
+	run --separate-stderr "$assay" preset
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'wrote .assay-preset.json'
+	[ ! -s "$PNPM_STUB_CALLS" ]
+	jq -e '.devDependencies.knip == "^6.0.0" and .peerDependencies.knip == ">=5"' package.json
+}
+
 @test "typescript in the project's own dependencies at another major is exit 2 before anything is written" {
 	typescript_repo
 	jq '.dependencies = {"typescript": "^5.9.3"}' package.json >package.json.next
