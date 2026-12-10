@@ -1,0 +1,9 @@
+# TypeScript's development dependencies, version 1. `assay preset` adds each one the project lacks with `pnpm add -D`,
+# as pnpm takes it; one followed by "when <check> is on" only while that check is on.
+typescript@7
+vitest
+@vitest/coverage-v8
+knip
+fast-check
+@types/node
+dependency-cruiser when dependency-cruiser is on

@@ -180,8 +180,8 @@ let
 
   # The languages the repo enables among assay's six, by the names ast-grep knows them by: devenv's own, but shell is
   # bash. JavaScript and TypeScript stay two: an ast-grep rule for one does not read the other's files. They are also
-  # the names of assay's presets and of .assay-preset.json: `assay preset` and the `preset` check take the enabled
-  # languages that have a preset.
+  # the names of assay's presets and of .assay-preset.json, but for JavaScript, whose preset is typescript's: `assay
+  # preset` and the `preset` check take the enabled languages that have a preset.
   languageNames = {
     javascript = "javascript";
     typescript = "typescript";
@@ -198,6 +198,15 @@ let
       )
     )
   );
+
+  # The directory of a preset whose project is not at the repo root: typescript's is languages.javascript.directory.
+  presetDirectories =
+    let
+      javascriptDir = import ./languages/javascript-directory.nix { inherit config lib; };
+    in
+    lib.optionalAttrs ((config.languages.javascript.enable or false) && javascriptDir != "") {
+      typescript = javascriptDir;
+    };
 
   # Check names become log file names.
   badNames = builtins.filter (n: builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" n == null) (
@@ -268,8 +277,8 @@ let
             }) smellDefaults;
             duplication = { inherit (cfg.findings.smells.duplication) nodes_threshold; };
           };
-          # assay rule new's default language, when the repo enables one; the languages assay preset takes.
-          inherit languages;
+          # assay rule new's default language, when the repo enables one; the languages assay preset takes, and where.
+          inherit languages presetDirectories;
           # Each pack's directory, an ast-grep project of its own, which the ast-grep check runs.
           rulePacks = lib.genAttrs cfg.rulePacks (p: "${packs + "/${p}"}");
         }

@@ -158,7 +158,8 @@ A published record that a range of a package's versions is vulnerable, naming th
 
 **Release-age cooldown**:
 The age a package version must reach before the package manager resolves it: seven days in Python's preset (uv's
-`exclude-newer`), so that a release made yesterday, malicious or squatting a name agents invent, is not locked.
+`exclude-newer`) and in TypeScript's (pnpm's `minimumReleaseAge`), so that a release made yesterday, malicious or
+squatting a name agents invent, is not locked.
 _Avoid_: quarantine (a store of held-back files)
 
 **Untouched dependency**:
