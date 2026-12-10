@@ -345,3 +345,424 @@ web.ts:11: oxlint-disable gives no reason"
 	sup
 	[ "$status" -eq 0 ]
 }
+
+# Skipped and focused tests: a skip marker silences a test as noqa silences a lint. A skip gives a reason, in its
+# reason field where it has one; a focus marker never passes on new code. bats fixtures are written with printf, so that
+# this file, which the check reads as bats, holds no skip of its own.
+
+@test "each skip marker without a reason fails, naming the file, the line and the form that passes" {
+	start
+	cat >test_app.py <<'EOF'
+import sys
+@pytest.mark.skip
+def test_a(): pass
+@pytest.mark.skipif(sys.platform == "win32")
+def test_b(): pass
+@pytest.mark.xfail(strict=True)
+def test_c(): pass
+@unittest.skip("")
+@unittest.skipIf(sys.platform == "win32", "")
+@unittest.expectedFailure
+def test_d(self):
+    self.skipTest(reason=None)
+    pytest.xfail()
+EOF
+	cat >app.test.ts <<'EOF'
+it.skip("a", () => {});
+describe.skip("b", () => {});
+test.skip("c", () => {});
+xit("d", () => {});
+xdescribe("e", () => {});
+it.todo("f");
+EOF
+	printf '%s\n' '#[test]' '#[ignore]' 'fn slow() {}' '#[ignore] // a comment is no reason field' 'fn slower() {}' >lib.rs
+	printf '%s\n' 'test("a".ignore) {}' 'ignore("b") {}' >Suite.scala
+	printf '%s\n' '@test "a" {' '	skip' '	[ -x tool ] || skip ""' '}' >app.bats
+	sup
+	[ "$status" -eq 1 ]
+	expected='Suite.scala:1: .ignore gives no reason; give one, like: test("…".ignore) // <why> (or in a comment on the line above)
+Suite.scala:2: ignore gives no reason; give one, like: ignore("…") { … } // <why> (or in a comment on the line above)
+app.bats:2: skip gives no reason; give one, like: skip "<why>"
+app.bats:3: skip gives no reason; give one, like: skip "<why>"
+app.test.ts:1: it.skip gives no reason; give one, like: it.skip("…", …) // <why> (or in a comment on the line above)
+app.test.ts:2: describe.skip gives no reason; give one, like: describe.skip("…", …) // <why> (or in a comment on the line above)
+app.test.ts:3: test.skip gives no reason; give one, like: test.skip("…", …) // <why> (or in a comment on the line above)
+app.test.ts:4: xit gives no reason; give one, like: xit("…", …) // <why> (or in a comment on the line above)
+app.test.ts:5: xdescribe gives no reason; give one, like: xdescribe("…", …) // <why> (or in a comment on the line above)
+app.test.ts:6: it.todo gives no reason; give one, like: it.todo("…") // <why> (or in a comment on the line above)
+lib.rs:2: #[ignore] gives no reason; give one, like: #[ignore = "<why>"]
+lib.rs:4: #[ignore] gives no reason; give one, like: #[ignore = "<why>"]
+test_app.py:2: @pytest.mark.skip gives no reason; give one, like: @pytest.mark.skip(reason="<why>")
+test_app.py:4: @pytest.mark.skipif gives no reason; give one, like: @pytest.mark.skipif(sys.platform == "win32", reason="<why>")
+test_app.py:6: @pytest.mark.xfail gives no reason; give one, like: @pytest.mark.xfail(reason="<why>")
+test_app.py:8: @unittest.skip gives no reason; give one, like: @unittest.skip("<why>")
+test_app.py:9: @unittest.skipIf gives no reason; give one, like: @unittest.skipIf(sys.platform == "win32", "<why>")
+test_app.py:10: @unittest.expectedFailure gives no reason; give one, like: @unittest.expectedFailure  # <why> (or in a comment on the line above)
+test_app.py:12: skipTest gives no reason; give one, like: self.skipTest("<why>")
+test_app.py:13: pytest.xfail gives no reason; give one, like: pytest.xfail("<why>")'
+	found=$(problems)
+	diff <(echo "$expected") <(echo "$found")
+	[ "${lines[-1]}" = "20 new suppressions fall short: each one names the rule it silences and gives a reason." ]
+}
+
+@test "each skip marker with a reason passes: in its field where it has one, else in a comment" {
+	start
+	cat >test_app.py <<'EOF'
+import sys
+@pytest.mark.skip(reason="the service is down until March")
+def test_a(): pass
+@pytest.mark.skip("the reason as the first argument")
+def test_b(): pass
+@pytest.mark.skipif(sys.platform == "win32", reason="no fork on Windows")
+def test_c(): pass
+@pytest.mark.xfail(raises=KeyError, reason="bug 12")
+def test_d(): pass
+@unittest.skip("not yet")
+@unittest.skipUnless(HAS_DB, NO_DB)
+@unittest.expectedFailure  # bug 12
+def test_e(self):
+    self.skipTest("no network")
+    pytest.xfail(reason="bug 13")
+EOF
+	cat >app.test.ts <<'EOF'
+it.skip("a", () => {}); // waits for the new API
+// The service is down until March.
+describe.skip("b", () => {});
+xit("c", () => {}); /* flaky on CI, issue 7 */
+test.skip(browserName === "webkit", "WebKit lacks the API");
+EOF
+	printf '%s\n' '#[test]' '#[ignore = "needs a database"]' 'fn slow() {}' >lib.rs
+	printf '%s\n' 'test("a".ignore) {} // flaky on CI' '// Waits for the new API.' 'ignore("b") {}' '@Ignore // the suite needs a GPU' 'class C' >Suite.scala
+	printf '%s\n' '@test "a" {' '	skip "no kcov on this platform"' '	[ -x tool ] || skip "$TOOL_MISSING"' '	if true; then skip "x"; fi' '}' >app.bats
+	sup
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "a focus marker fails, with or without a comment" {
+	start
+	cat >app.test.ts <<'EOF'
+it.only("a", () => {});
+// Only this one, while debugging.
+describe.only("b", () => {});
+fit("c", () => {}); // focused on purpose
+fdescribe("d", () => {});
+test.describe.only.each([1])("e", () => {});
+EOF
+	printf '%s\n' 'test("a".only) {}' 'test("b".only) {} // while debugging' >Suite.scala
+	sup
+	[ "$status" -eq 1 ]
+	expected='Suite.scala:1: test("…".only) is not allowed: it runs this test or suite alone and silently drops the rest; remove it
+Suite.scala:2: test("…".only) is not allowed
+app.test.ts:1: it.only is not allowed
+app.test.ts:3: describe.only is not allowed
+app.test.ts:4: fit is not allowed
+app.test.ts:5: fdescribe is not allowed
+app.test.ts:6: test.describe.only.each is not allowed'
+	found=$(problems)
+	actual=$(sed -E '2,$s/ is not allowed.*/ is not allowed/' <<<"$found")
+	diff <(echo "$expected") <(echo "$actual")
+}
+
+@test "a skip or focus marker already present at the base passes, even on a line the change modifies" {
+	local_repo
+	printf '%s\n' '@pytest.mark.skip' 'def test_a(): pass' >test_app.py
+	printf '%s\n' 'it.only("a", () => {});' >app.test.ts
+	printf '%s\n' '@test "a" {' '	skip' '}' >app.bats
+	git add test_app.py app.test.ts app.bats
+	git commit --quiet -m old
+	base=$(sha HEAD)
+	printf '%s\n' '@pytest.mark.skip' 'def test_a(): assert True' 'def test_b(): pass' >test_app.py
+	printf '%s\n' 'it.only("a, renamed", () => {});' >app.test.ts
+	printf '%s\n' '@test "a" {' '	skip' '	true' '}' >app.bats
+	sup
+	[ "$status" -eq 0 ]
+	# A second one is new.
+	printf '%s\n' '@test "b" {' '	skip' '}' >>app.bats
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	[ "$found" = 'app.bats:6: skip gives no reason; give one, like: skip "<why>"' ]
+}
+
+@test "pytest.skip with a reason inside a fixture passes, and pytest.skip() with no argument fails" {
+	start
+	cat >conftest.py <<'EOF'
+@pytest.fixture
+def docker():
+    if not shutil.which("docker"):
+        pytest.skip("no docker on this machine")
+    if sys.platform == "win32":
+        pytest.skip(reason=NO_DOCKER_ON_WINDOWS)
+    pytest.skip()
+    pytest.skip(reason="")
+    pytest.skip(allow_module_level=True)
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected=$(printf '%s\n' 'conftest.py:7: pytest.skip' 'conftest.py:8: pytest.skip' 'conftest.py:9: pytest.skip')
+	[ "$actual" = "$expected" ]
+}
+
+@test "a Python skip whose call spans several lines is read whole, and new when its own line is" {
+	start
+	cat >test_app.py <<'EOF'
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="no fork on Windows",
+)
+def test_a(): pass
+@pytest.mark.skipif(
+    sys.platform == "win32",
+)
+def test_b(): pass
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	[[ $found == "test_app.py:6: @pytest.mark.skipif gives no reason"* ]]
+	[[ $found != *$'\n'* ]]
+	git add test_app.py
+	git commit --quiet -m skips
+	base=$(sha HEAD)
+	# Only the condition changes: the skip on the line above is the base's.
+	sed -i '7s/win32/darwin/' test_app.py
+	sup
+	[ "$status" -eq 0 ]
+}
+
+@test "the other markers on the lines of a Python skip's call are read on their own line" {
+	start
+	cat >test_app.py <<'EOF'
+@pytest.mark.xfail(
+    raises=Undefined,  # noqa: F821
+    reason="bug #12",
+)
+def test_a(): pass
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	[ "$found" = "test_app.py:2: noqa gives no reason; give one, like: # noqa: E501  # <why> (or in a comment on the line above)" ]
+}
+
+@test "ScalaTest's ignore forms, munit's options after other options, and Rust's conditional ignore are skips" {
+	start
+	cat >Suite.scala <<'EOF'
+"pop values" ignore {
+it should "pop" ignore {}
+ignore should "push" in {}
+test("a".tag(Slow).ignore) {}
+test(new munit.TestOptions("b").ignore) {}
+test("c".tag(Slow).only) {}
+EOF
+	printf '%s\n' '#[cfg_attr(miri, ignore)]' 'fn slow() {}' >lib.rs
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(sed -E 's/ (gives no reason|is not allowed).*/ \1/' <<<"$found")
+	expected='Suite.scala:1: ignore gives no reason
+Suite.scala:2: ignore gives no reason
+Suite.scala:3: ignore gives no reason
+Suite.scala:4: .ignore gives no reason
+Suite.scala:5: .ignore gives no reason
+Suite.scala:6: test("…".only) is not allowed
+lib.rs:1: #[cfg_attr(…, ignore)] gives no reason'
+	diff <(echo "$expected") <(echo "$actual")
+}
+
+@test "a test marker is code: one in a string or a comment, or a name that only looks like one, is no marker" {
+	start
+	cat >test_app.py <<'EOF'
+doc = "use pytest.skip() or @pytest.mark.skip"  # never pytest.skip() here
+raise pytest.skip.Exception("x")
+numpy = pytest.importorskip("numpy")
+@pytest.mark.skip_if_no_gpu
+def test_a(): pass
+EOF
+	cat >app.test.ts <<'EOF'
+const s = "it.only and fit() stay strings";
+model.fit(data); // it.skip in a comment
+const item = { only: true }; item.only;
+EOF
+	cat >>test_app.py <<'EOF'
+def test_b():
+    """Skip with @pytest.mark.skip or pytest.skip()."""
+EOF
+	cat >>app.test.ts <<'EOF'
+/**
+ * Focus a test while debugging with it.only("name", fn), and never commit it.
+ */
+const doc = `
+xit("a", fn) skips it
+`;
+EOF
+	printf '%s\n' 'ZIO.attempt(x).ignore' 'ZIO.fail("boom").ignore' 'val s = "ignore(x) and @Ignore"' >Main.scala
+	printf '%s\n' '#[cfg_attr(miri, ignore = "slow under miri")]' 'let s = "#[ignore]";' '/* Not yet:' '#[ignore]' '*/' >lib.rs
+	printf '%s\n' '@test "a" {' '	echo "skip it"' '	run tool --skip-checks' '	case $x in' '	skip) true ;;' '	esac' '}' >app.bats
+	printf '%s\n' '#!/usr/bin/env bash' 'skip' >tool.sh
+	sup
+	[ "$status" -eq 0 ]
+	[ -z "$output" ]
+}
+
+@test "a script whose shebang runs bats is read as bats" {
+	start
+	printf '%s\n' '#!/usr/bin/env bats' '@test "a" {' '	skip' '}' >suite
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	[[ $found == "suite:3: skip gives no reason"* ]]
+}
+
+@test "a JavaScript regex literal is no comment and no template literal: the markers after it are read" {
+	start
+	cat >url.test.ts <<'EOF'
+const trim = (p: string) => p.replace(/\/*$/, "");
+const tick = /`/;
+const half = total / 2 / count;
+describe("urls", () => {
+  it.only("trims", () => expect(trim("a/")).toBe("a"));
+  it.skip("keeps", () => {});
+});
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected=$(printf '%s\n' 'url.test.ts:5: it.only' 'url.test.ts:6: it.skip')
+	[ "$actual" = "$expected" ]
+}
+
+@test "JavaScript templates nest, a regex literal is told from a division, and no marker after them is hidden" {
+	start
+	cat >a.test.ts <<'EOF'
+const esc = (s: string) => `${s.replace(/`/g, "\\`")}`;
+it.only("after a backtick in a regex in ${}", () => {});
+void `${/`/}`; it.only("on the same line", () => {});
+throw new Error(`Unused args: ${xs.map((arg) => `\`${arg}\``).join(", ")}`);
+it.only("after nested templates", () => {});
+const t = `a ${f(
+  `inner ${x}`,
+)} b`;
+it.only("after a ${} over several lines", () => {});
+export default /\/*$/;
+it.only("after a regex after default", () => {});
+if (ok) /`/.test(s);
+it.only("after a regex after an if", () => {});
+const n = i++ / 2; it.only("after a division", () => a / b);
+EOF
+	cat >b.test.jsx <<'EOF'
+render(<div>a</div>); it.only("a/b", () => {});
+const view = <p>a</p>{/*
+  it.only("in a JSX comment", () => {});
+*/};
+EOF
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected=$(printf 'a.test.ts:%s it.only\n' 2: 3: 5: 9: 11: 13: 14:)
+	expected+=$'\nb.test.jsx:1: it.only'
+	[ "$actual" = "$expected" ]
+}
+
+@test "JavaScript and TypeScript markers come from ast-grep's parser, whatever the repo's own ast-grep configuration" {
+	start
+	cat >a.test.ts <<'EOF'
+const tick = "\\" + /`/.source;
+it.only("after a regex after +", () => {});
+const n = mod.default / 2; it.only("a/b", () => {});
+it
+  .skip("split over lines", () => {});
+test.skip(browserName === "webkit", "WebKit lacks the API");
+EOF
+	cat >b.test.jsx <<'EOF'
+render(<Foo a={b}/>); it.only("x/y", () => {});
+const view = <Icon size={16}/>{/*
+  it.only("in a JSX comment", () => {});
+*/};
+EOF
+	printf '%s\n' 'fdescribe("m", () => {});' >c.test.mts
+	printf '%s\n' 'xit("c", () => {});' >d.test.cts
+	# A configuration that ast-grep cannot load: the check does not read it.
+	printf '%s\n' 'ruleDirs: [missing]' >sgconfig.yml
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected='a.test.ts:2: it.only
+a.test.ts:3: it.only
+a.test.ts:4: it.skip
+b.test.jsx:1: it.only
+c.test.mts:1: fdescribe
+d.test.cts:1: xit'
+	[ "$actual" = "$expected" ]
+}
+
+@test "without ast-grep, a change with JavaScript or TypeScript exits 127, and one without needs none" {
+	start
+	echo 'x = 1  # noqa: E501  # a URL' >app.py
+	without=$(path_without ast-grep)
+	PATH=$without sup
+	[ "$status" -eq 0 ]
+	echo 'it.only("a", () => {});' >app.test.ts
+	PATH=$without sup
+	[ "$status" -eq 127 ]
+	[[ $stderr == *"cannot find ast-grep on the PATH"* ]]
+}
+
+@test "ast-grep: a description is its own call's, .each and template reasons count, a declared fit is still a marker, fit.width none, JSX text no reason" {
+	start
+	cat >a.test.ts <<'EOF'
+test.skip(cond, "why"); test.skip("b", () => {});
+test.skip(isMobile, `no mobile layout`);
+fit.each([1])("a", () => {});
+xdescribe.each([1])("b", () => {});
+EOF
+	printf '%s\n' 'it.skip("a", () => render(<a>see http://example.com</a>));' >b.test.jsx
+	printf '%s\n' 'const fit = (block: HTMLElement) => block;' 'fit(document.body);' >readme.ts
+	printf '%s\n' 'function helper() { let fit; }' 'fit("focused", () => {});' 'xit("skipped", () => {});' >c.test.js
+	printf '%s\n' 'const fit = { width: 1 };' 'console.log(fit.width);' 'xit.call(null);' 'fit.failing("f", () => {});' >d.test.js
+	sup
+	[ "$status" -eq 1 ]
+	found=$(problems)
+	actual=$(cut -d' ' -f1-2 <<<"$found")
+	expected='a.test.ts:1: test.skip
+a.test.ts:3: fit
+a.test.ts:4: xdescribe
+b.test.jsx:1: it.skip
+c.test.js:2: fit
+c.test.js:3: xit
+d.test.js:4: fit
+readme.ts:2: fit'
+	[ "$actual" = "$expected" ]
+}
+
+@test "a JavaScript file ast-grep cannot take keeps the lexer: one not UTF-8, or a name not UTF-8 or with a tab or a backslash" {
+	start
+	printf '// caf\xe9\nit.only("a", () => {});\n' >a.test.ts
+	printf '%s\n' 'it.only("b", () => {});' >"$(printf 'n\xe9.test.ts')"
+	printf '%s\n' 'it.only("c", () => {});' >'back\slash.test.ts'
+	printf '%s\n' 'it.only("d", () => {});' >"$(printf 'tab\tname.test.ts')"
+	echo 'x = 1  # noqa' >ok.py
+	sup
+	[ "$status" -eq 1 ]
+	# The C locale, in which a byte that is not UTF-8 is a character.
+	n=$(LC_ALL=C grep -c '^[^ ].*: it.only is not allowed' <<<"$output")
+	[ "$n" -eq 4 ]
+	[[ $output == *"ok.py:1: noqa"* ]]
+}
+
+@test "a skip at the base with a space before its dot passes, read on the removed line as ast-grep reads the new one" {
+	local_repo
+	printf '%s\n' 'it .skip("a", () => {});' >a.test.ts
+	git add a.test.ts
+	git commit --quiet -m old
+	base=$(sha HEAD)
+	printf '%s\n' 'it .skip("a, renamed", () => {});' >a.test.ts
+	sup
+	[ "$status" -eq 0 ]
+}
