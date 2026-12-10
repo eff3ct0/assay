@@ -43,7 +43,13 @@ Later, from the coordinator, verbatim:
 > commit y repórtalo como decisión abierta. No fusiones. Informe final en español, con el veredicto del crítico tal
 > cual.
 
-Then p3rkins, verbatim, on the last critic's two failures: «arregla los fallos 1 y 2 como recomiendas».
+Then p3rkins, verbatim, on the last critic's two failures: «arregla los fallos 1 y 2 como recomiendas». And from
+the coordinator, verbatim:
+
+> p3rkins respondió «vale a todo» a esta propuesta: «arreglar los fallos 1 y 2 … Después, un crítico que revise ese
+> arreglo y la resolución del rebase». Si el crítico en marcha no cubre la resolución de conflictos del rebase sobre
+> #61 (la que ningún crítico ha revisado), inclúyela en esta ronda. No fusiones; informe final en español con el
+> veredicto tal cual.
 
 The spec is issue #8 (`gh issue view 8 --comments`, and its body with `gh issue view 8`).
 
@@ -118,4 +124,5 @@ with typescript-eslint 8.74 `strictTypeChecked` 0.917 s plus `tsc --noEmit` (Typ
       Done (Resume, Verbatim and Differential pass). Open for p3rkins, unfixed, as the rules leave no more rounds.
 - [x] p3rkins, verbatim: «arregla los fallos 1 y 2 como recomiendas». Both fixed: a package in `peerDependencies` is
       never removed (test added), and README's two sentences corrected, checked against pnpm 12.9.0.
-- [ ] One critic on that fix. It passes: remove this file. It fails: record it in a commit and report it to p3rkins.
+- [ ] One critic on that fix (`a741e82`) and on the rebase's conflict resolution (`git range-diff 44ee074..05cb9e8
+      b1098d1..2bd9dcb`). It passes: remove this file. It fails: record it in a commit and report it to p3rkins.
