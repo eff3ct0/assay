@@ -461,6 +461,9 @@ SH
 	holds "$out/lcov.info" 'SF:/abs/src/lib.rs' 'DA:1,1' 'end_of_record'
 	run --separate-stderr env CARGO_EXIT=101 "$bin/assay-cargo-test" .git/assay/cargo-test
 	[ "$status" -eq 101 ]
+	run --separate-stderr "$bin/assay-cargo-test"
+	[ "$status" -eq 2 ]
+	[ "$stderr" = "usage: assay-cargo-test <dir>" ]
 }
 
 @test "assay-cargo-test fails before any test when Cargo.lock locks a proptest older than 1.7.0, naming it" {

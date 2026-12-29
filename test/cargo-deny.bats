@@ -91,12 +91,16 @@ rust_repo() {
 	output_is "unknown-advisory-db: the advisory database is not a git repository"
 }
 
-@test "cargo-deny failing is exit 2 with its output; without cargo-deny, exit 127" {
+@test "cargo-deny failing is exit 2 with its output, its exit 1 too when it reported no error; without cargo-deny, exit 127" {
 	rust_repo
-	run --separate-stderr env CARGO_DENY_STUB_FAIL=1 "$assay" builtin cargo-deny-advisories
+	run --separate-stderr env CARGO_DENY_STUB_FAIL=2 "$assay" builtin cargo-deny-advisories
 	[ "$status" -eq 2 ]
 	[[ $stderr == *"failed to load config"* ]]
 	[ "${stderr_lines[-1]}" = "assay: cargo-deny failed (exit 2)" ]
+	run --separate-stderr env CARGO_DENY_STUB_FAIL=1 "$assay" builtin cargo-deny-advisories
+	[ "$status" -eq 2 ]
+	[[ $stderr == *"failed to load config"* ]]
+	[ "${stderr_lines[-1]}" = "assay: cargo-deny failed (exit 1) and reported no error" ]
 	local path
 	path=$(path_without cargo-deny)
 	run -127 --separate-stderr env PATH="$path" "$assay" builtin cargo-deny-advisories

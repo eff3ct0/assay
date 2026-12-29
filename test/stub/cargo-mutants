@@ -6,13 +6,11 @@
 # mutant on new
 # code: `// survives` missed, `// caught` caught, `// timeout` timed out, `// unviable` unviable. It writes
 # <dir>/mutants.out/outcomes.json as cargo-mutants 27 does (the baseline first) and exits as it does: 3 with a timeout,
-# else 2 with a missed mutant, else 0. CARGO_MUTANTS_STUB_EXIT=4 fails the baseline (exit 4, no mutant tested).
+# else 2 with a missed mutant, else 0. CARGO_MUTANTS_STUB_EXIT=<code> exits with that code, testing no mutant: 4 as a
+# failing baseline does.
 set -euo pipefail
 
-[ "${1:-}" = mutants ] || {
-	echo "cargo-mutants stub: expected 'mutants' first: $*" >&2
-	exit 64
-}
+[ "${1:-}" = mutants ] || { echo "cargo-mutants stub: expected 'mutants' first: $*" >&2 && exit 64; }
 shift
 diff='' out='' args=()
 while [ $# -gt 0 ]; do
@@ -37,9 +35,9 @@ if [ ! -s "$diff" ]; then
 	echo " INFO Diff file is empty"
 	exit 0
 fi
-if [ "${CARGO_MUTANTS_STUB_EXIT:-}" = 4 ]; then
+if [ -n "${CARGO_MUTANTS_STUB_EXIT:-}" ]; then
 	echo "FAILED   Unmutated baseline"
-	exit 4
+	exit "$CARGO_MUTANTS_STUB_EXIT"
 fi
 mkdir -p "$out/mutants.out"
 awk '
@@ -66,8 +64,5 @@ for kind in survives timeout; do
 	fi
 done
 jq -r '"\(.total_mutants) mutants tested: \(.missed) missed, \(.caught) caught"' "$out/mutants.out/outcomes.json"
-case ${found:-} in
-timeout) exit 3 ;;
-survives) exit 2 ;;
-*) exit 0 ;;
-esac
+if [ "${found:-}" = timeout ]; then exit 3; fi
+if [ "${found:-}" = survives ]; then exit 2; fi

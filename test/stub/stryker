@@ -7,10 +7,7 @@
 # does, and exits 0; with STRYKER_STUB_FAIL set, exits 1 writing nothing.
 set -euo pipefail
 
-if [ "${1:-}" != run ] || [ $# -ne 2 ]; then
-	echo "stryker stub: unexpected arguments: $*" >&2
-	exit 64
-fi
+{ [ "${1:-}" = run ] && [ $# -eq 2 ]; } || { echo "stryker stub: unexpected arguments: $*" >&2 && exit 64; }
 config=$2
 if [ -n "${STRYKER_STUB_CALLS:-}" ]; then
 	mutate=$(jq -r '.mutate | join(" ")' "$config")

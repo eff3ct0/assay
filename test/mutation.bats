@@ -81,6 +81,24 @@ typescript_repo() {
 	echo "$output"
 	[ "$status" -eq 1 ]
 	[ "${lines[-1]}" = "rust: the tests fail before any mutant is applied: make them pass first" ]
+	run --separate-stderr env CARGO_MUTANTS_STUB_EXIT=1 "$assay" builtin mutation rust
+	echo "$output"
+	[ "$status" -eq 1 ]
+	[ "${lines[-1]}" = "rust: cargo-mutants failed (exit 1)" ]
+}
+
+@test "Rust: --base names the base the change's diff starts from" {
+	rust_repo
+	printf '%s\n' '' 'pub fn f() -> u8 {' '    2 // caught' '}' >>src/lib.rs
+	git commit --quiet -am "f"
+	run --separate-stderr "$assay" builtin mutation --base HEAD rust
+	echo "$output"
+	[ "$status" -eq 0 ]
+	[ "${lines[-1]}" = "rust: no mutant on new code" ]
+	run --separate-stderr "$assay" builtin mutation --base HEAD~1 rust
+	echo "$output"
+	[ "$status" -eq 0 ]
+	[ "${lines[-1]}" = "rust: 1 mutants on new code: 1 caught, 0 timed out (caught), 0 unviable (not counted), 0 survived" ]
 }
 
 @test "Rust: without Cargo.toml it is skipped; without cargo-mutants, exit 127" {
@@ -117,6 +135,9 @@ typescript_repo() {
 	printf '%s\n' 'test("x", () => {}); // survives' >test/one.test.ts
 	printf '%s\n' 'export declare const d: number; // survives' >src/d.d.ts
 	printf '%s\n' 'export default {}; // survives' >vitest.config.ts
+	mkdir -p src/__tests__
+	printf '%s\n' 'export const h = 1; // survives' >src/__tests__/helper.ts
+	printf '%s\n' 'export const h = 1; // survives' >test/helper.ts
 	run --separate-stderr "$assay" builtin mutation typescript
 	echo "$output$stderr"
 	[ "$status" -eq 1 ]
@@ -199,6 +220,9 @@ typescript_repo() {
 	run --separate-stderr "$assay" builtin mutation python
 	[ "$status" -eq 2 ]
 	[[ $stderr == *"mutation: no language 'python'; it takes rust typescript"* ]]
+	run --separate-stderr "$assay" builtin mutation --fast rust
+	[ "$status" -eq 2 ]
+	[[ $stderr == *"mutation: unknown option '--fast'"* ]]
 }
 
 @test "off by default, the mutation check runs nothing; turned on, it fails on a survivor like any check" {

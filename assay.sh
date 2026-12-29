@@ -1809,18 +1809,14 @@ builtin_cargo_deny_advisories() {
 	tmp_file base
 	kind=$(git cat-file -t "$base_sha:Cargo.lock" 2>/dev/null) || kind=
 	if [ "$kind" = blob ]; then
-		git cat-file blob "$base_sha:Cargo.lock" | LC_ALL=C awk "$cargo_lock_awk" >"$base" ||
-			die "cannot read Cargo.lock at the base"
+		git cat-file blob "$base_sha:Cargo.lock" | LC_ALL=C awk "$cargo_lock_awk" >"$base" || die "cannot read the base's Cargo.lock"
 	fi
 	cargo-deny --format json check advisories </dev/null 2>"$log" || rc=$?
-	case $rc in
-	0) finish 0 ;;
-	1) ;;
-	*)
+	if [ "$rc" -eq 0 ]; then finish 0; fi
+	if [ "$rc" -ne 1 ]; then
 		cat -- "$log" >&2
 		die "cargo-deny failed (exit $rc)"
-		;;
-	esac
+	fi
 	found=$(jq -n -R -r --rawfile base "$base" "$cargo_deny_jq" "$log") || die "cannot read cargo-deny's report"
 	advisories=$(sed -n 's/^advisory\t//p' <<<"$found" | sort -u)
 	others=$(sed -n 's/^other\t//p' <<<"$found" | sort -u)
@@ -1912,17 +1908,14 @@ mutation_rust() {
 		--output "$out" </dev/null >"$log" 2>&1 || rc=$?
 	cat -- "$log"
 	outcomes=$out/mutants.out/outcomes.json
-	case $rc in
-	0 | 2 | 3) ;;
-	4)
+	if [ "$rc" -eq 4 ]; then
 		echo "rust: the tests fail before any mutant is applied: make them pass first"
 		return 1
-		;;
-	*)
+	fi
+	if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$rc" -ne 3 ]; then
 		echo "rust: cargo-mutants failed (exit $rc)"
 		return 1
-		;;
-	esac
+	fi
 	if [ ! -f "$outcomes" ]; then
 		echo "rust: no mutant on new code"
 		return 0
@@ -1940,18 +1933,9 @@ mutation_rust() {
 # configuration file, nor under node_modules.
 ts_mutable() {
 	local name=${1##*/}
-	case $name in
-	*.js | *.jsx | *.mjs | *.cjs | *.ts | *.tsx | *.mts | *.cts) ;;
-	*) return 1 ;;
-	esac
-	case $name in
-	*.d.ts | *.d.mts | *.d.cts | *.test.* | *.spec.* | *.config.* | vitest.setup.*) return 1 ;;
-	*) ;;
-	esac
-	case /$1 in
-	*/node_modules/* | */test/* | */tests/* | */__tests__/*) return 1 ;;
-	*) return 0 ;;
-	esac
+	[[ $name == *.@(js|jsx|mjs|cjs|ts|tsx|mts|cts) ]] || return 1
+	[[ $name != @(*.d.@(ts|mts|cts)|*.test.*|*.spec.*|*.config.*|vitest.setup.*) ]] || return 1
+	[[ /$1 != */@(node_modules|test|tests|__tests__)/* ]]
 }
 
 # mutation_typescript: StrykerJS from the project's directory, with the Vitest runner, over the line ranges the change
@@ -1959,8 +1943,8 @@ ts_mutable() {
 # nothing into the project. Returns 1 when a mutant on new code survives (Survived, or NoCoverage: no test runs it), 127
 # when StrykerJS is missing.
 mutation_typescript() {
-	local out=$mutation_dir/typescript path first last rel rc=0 summary list ignored
-	local -a mutate=()
+	local out=$mutation_dir/typescript path first last rel rc=0 summary list ignored i
+	local -a mutate=() ranges=()
 	preset_here typescript
 	if ! sees_file "${here}package.json"; then
 		echo "typescript: skipped (no ${here}package.json)"
@@ -1968,11 +1952,13 @@ mutation_typescript() {
 	fi
 	tmp_file list
 	new_code "$mutation_diff" >"$list"
-	while IFS= read -r -d '' path && IFS= read -r -d '' first && IFS= read -r -d '' last; do
+	mapfile -d '' -t ranges <"$list"
+	for ((i = 0; i + 2 < ${#ranges[@]}; i += 3)); do
+		path=${ranges[i]} first=${ranges[i + 1]} last=${ranges[i + 2]}
 		[[ $path == "$here"* ]] || continue
 		rel=${path#"$here"}
 		if ts_mutable "$rel"; then mutate+=("$rel:$first-$last"); fi
-	done <"$list"
+	done
 	if [ ${#mutate[@]} -eq 0 ]; then
 		echo "typescript: no mutant on new code"
 		return 0
@@ -1987,8 +1973,7 @@ mutation_typescript() {
 	# StrykerJS copies the project into a sandbox, reading no .gitignore: what git ignores (.devenv/, build output)
 	# stays out, each path anchored and escaped as a gitignore pattern. node_modules is linked into the sandbox anyway.
 	tmp_file ignored
-	git -C "$root/$here" ls-files -z --others --ignored --exclude-standard --directory >"$ignored" ||
-		die "cannot list the files git ignores in ${here:-.}"
+	git -C "$root/$here" ls-files -z --others --ignored --exclude-standard --directory >"$ignored" || die "cannot list what git ignores"
 	jq -n --arg out "$out" --rawfile ignored "$ignored" --args '{
 		testRunner: "vitest",
 		plugins: ["@stryker-mutator/vitest-runner"],
