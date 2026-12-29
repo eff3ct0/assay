@@ -424,3 +424,71 @@ fake_depcruise() {
 	[ "$status" -eq 127 ]
 	[[ $output == "depcruise is not on the PATH: assay preset typescript adds dependency-cruiser"* ]]
 }
+
+# fake_cargo_llvm_cov: a cargo that prints its arguments, one per line, and PROPTEST_RNG_SEED, and for `cargo llvm-cov`
+# writes an LCOV report at --output-path, exiting with CARGO_EXIT (0 unless set); and a cargo-llvm-cov beside it, both
+# first on the PATH.
+fake_cargo_llvm_cov() {
+	local bash_path
+	bash_path=$(command -v bash)
+	mkdir -p "$T/bin"
+	cat >"$T/bin/cargo" <<SH
+#!$bash_path
+printf '%s\n' "\$@" "seed \${PROPTEST_RNG_SEED:-unset}"
+prev=
+for a; do
+	if [ "\$prev" = --output-path ]; then out=\$a; fi
+	prev=\$a
+done
+printf '%s\n' 'SF:/abs/src/lib.rs' 'DA:1,1' 'end_of_record' >"\$out"
+exit "\${CARGO_EXIT:-0}"
+SH
+	printf '#!%s\nexit 0\n' "$bash_path" >"$T/bin/cargo-llvm-cov"
+	chmod +x "$T/bin/cargo" "$T/bin/cargo-llvm-cov"
+	PATH=$T/bin:$PATH
+}
+
+@test "assay-cargo-test runs the workspace's tests once under cargo-llvm-cov, writing LCOV into the directory given" {
+	local_repo
+	fake_cargo_llvm_cov
+	run --separate-stderr env PROPTEST_RNG_SEED=42 "$bin/assay-cargo-test" .git/assay/cargo-test
+	echo "$output"
+	[ "$status" -eq 0 ]
+	local out
+	out=$(realpath -m .git/assay/cargo-test)
+	output_is "\$ PROPTEST_RNG_SEED=42 cargo llvm-cov --workspace --lcov --output-path $out/lcov.info" \
+		llvm-cov --workspace --lcov --output-path "$out/lcov.info" 'seed 42'
+	holds "$out/lcov.info" 'SF:/abs/src/lib.rs' 'DA:1,1' 'end_of_record'
+	run --separate-stderr env CARGO_EXIT=101 "$bin/assay-cargo-test" .git/assay/cargo-test
+	[ "$status" -eq 101 ]
+}
+
+@test "assay-cargo-test fails before any test when Cargo.lock locks a proptest older than 1.7.0, naming it" {
+	local_repo
+	fake_cargo_llvm_cov
+	lock_proptest() {
+		local v
+		printf '%s\n' 'version = 4' '' '[[package]]' 'name = "demo"' 'version = "0.1.0"' >Cargo.lock
+		for v; do printf '%s\n' '' '[[package]]' 'name = "proptest"' "version = \"$v\"" >>Cargo.lock; done
+	}
+	lock_proptest 1.6.0 0.10.3
+	run --separate-stderr "$bin/assay-cargo-test" .git/assay/cargo-test
+	echo "$output"
+	[ "$status" -eq 1 ]
+	output_is "Cargo.lock locks proptest 1.6.0, 0.10.3, which ignores PROPTEST_RNG_SEED: its property tests would take a new random seed on every run. Move it to 1.7.0 or later (cargo update -p proptest)."
+	[ ! -e .git/assay/cargo-test/lcov.info ]
+	lock_proptest 1.7.0
+	run --separate-stderr "$bin/assay-cargo-test" .git/assay/cargo-test
+	[ "$status" -eq 0 ]
+	lock_proptest 1.11.2
+	run --separate-stderr "$bin/assay-cargo-test" .git/assay/cargo-test
+	[ "$status" -eq 0 ]
+}
+
+@test "assay-cargo-test without cargo-llvm-cov on the PATH exits 127, saying where it comes from" {
+	local_repo
+	local path
+	path=$(path_without cargo-llvm-cov)
+	run -127 --separate-stderr env PATH="$path" "$bin/assay-cargo-test" .git/assay/cargo-test
+	[[ $output == "cargo-llvm-cov is not on the PATH: assay's module brings it with languages.rust.enable" ]]
+}

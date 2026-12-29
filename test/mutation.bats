@@ -96,6 +96,18 @@ typescript_repo() {
 	output_is "rust: cannot find cargo-mutants on the PATH: the mutation check brings it once it is on"
 }
 
+@test "TypeScript: what git ignores stays out of StrykerJS's sandbox, each path a pattern of its own" {
+	typescript_repo frontend
+	printf '%s\n' '.devenv' 'dist' 'a[[]b' >.gitignore
+	mkdir -p .devenv/profile frontend/dist 'frontend/a[b' frontend/kept
+	touch .devenv/profile/x frontend/dist/x 'frontend/a[b/x' frontend/kept/x
+	printf '%s\n' 'export const a = 1; // caught' >frontend/src/a.ts
+	run --separate-stderr "$assay" builtin mutation typescript
+	echo "$output$stderr"
+	[ "$status" -eq 0 ]
+	jq -e '.ignorePatterns | sort == (["/a\\[b/", "/dist/"] | sort)' "$STRYKER_STUB_CONFIG"
+}
+
 @test "TypeScript: survived and uncovered mutants on new code fail; StrykerJS gets the change's lines of the project's sources" {
 	typescript_repo
 	printf '%s\n' '' 'export function double(x: number): number {' '  return x * 2; // survives' '}' \

@@ -3,12 +3,13 @@
 A repo's named checks, run the same way from pre-commit, `devenv test` and an agent's shell, and a machine's agent guard
 and global git hooks: a bash CLI, with jq, awk and yq (`assay.sh`: `assay check`, `assay preset`, the built-in checks
 that are its own code as `assay builtin <check>` (with the advisory comparison the languages' `osv-scanner` checks run,
-`assay builtin osv-scanner`), `assay findings` over qlty, `assay new-code`, `assay rule new`, which
+`assay builtin osv-scanner`, Rust's advisories on the change, `assay builtin cargo-deny-advisories`, and the `mutation`
+check Rust and TypeScript share, `assay builtin mutation`), `assay findings` over qlty, `assay new-code`, `assay rule new`, which
 scaffolds an ast-grep rule, and the machine-level `assay guard` and `assay git-hook`, which read a rule list and match
 command rules with ast-grep, and `assay collect`, the nightly collector, in Python under `collector/`, which fills the
 SQLite database of `schema/collect.sql` that `dashboard.json`, a Grafana dashboard, charts), each language's preset,
 every version of it (`preset/<language>/<version>/` and its development dependencies, `<version>.dependencies`, which
-`preset/README.md` explains; today bash's, Python's, Scala's and TypeScript's), the devenv module repos import
+`preset/README.md` explains; today bash's, Python's, Scala's, TypeScript's and Rust's), the devenv module repos import
 (`devenv/`, the
 built-in checks in `devenv/defaults.nix`), the opt-in rule packs of ast-grep rules (`packs/`, none yet), the skills
 agents load (`skills/`, `assay-rule` and `assay-property`), and a Nix flake (`nix/`) with the CLI's package, the
@@ -31,12 +32,15 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     they bring into the devenv (actionlint, ast-grep, gitleaks, oxfmt, qlty, radarlint; nixfmt, statix, deadnix, nixf;
     shellcheck, shfmt, bats, kcov, diff-cover; ruff, pyright, vulture, osv-scanner; scalafmt and sbt for Scala's checks,
     which require `build.sbt`; oxlint, with the tsgolint nixpkgs builds it with, for TypeScript's, on with
-    `languages.javascript.enable`, which require `package.json` in `languages.javascript.directory` and run from it),
-    Python's checks' reliance on the
+    `languages.javascript.enable`, which require `package.json` in `languages.javascript.directory` and run from it;
+    cargo-shear, cargo-deny and cargo-llvm-cov for Rust's, which require `Cargo.toml` and the toolchain's `llvm-tools`
+    component), the opt-in `mutation` check (`assay.checks.mutation.enable`, defined with Rust or JavaScript on, which
+    brings cargo-mutants with Rust) and its output, Rust's test check's helper (`assay-cargo-test`, which fails on a
+    proptest older than 1.7.0), Python's checks' reliance on the
     project's venv (pytest, coverage.py, Hypothesis, deptry, import-linter) and the helpers they run (`assay-pytest`,
     `assay-deptry`), TypeScript's checks' reliance on the project's `node_modules` (TypeScript 7, Vitest with
     `@vitest/coverage-v8`, fast-check, knip, dependency-cruiser) and the helpers they run (`assay-vitest`,
-    `assay-depcruise`), the opt-in
+    `assay-depcruise`) and StrykerJS for TypeScript's `mutation`, the opt-in
     `tla` check (`assay.checks.tla.enable`, which brings tlaplus18) and its
     `tla/<Name>.cfg` layout, the `lean` check (`assay.checks.lean`, on with `languages.lean4.enable` or
     `assay.checks.lean.enable`, which brings Lean and bubblewrap), its `lean/` layout (a Lake package with
@@ -48,7 +52,7 @@ GitHub issues: read it, and the specifications it links, before changing behavio
     `assay findings` writes and excludes through `.git/info/exclude`, the presets `assay preset` writes into them and
     merges later versions of (TypeScript's into `languages.javascript.directory`), the development dependencies it adds
     with the project's package manager (uv, pnpm), the settings it sets in their manifest (Python's `[tool.uv]`
-    `exclude-newer` cooldown, then `uv lock`), the record
+    `exclude-newer` cooldown, then `uv lock`), Rust's preset's `deny.toml` and `.cargo/config.toml` cooldown, the record
     `.assay-preset.json`, and the output and exit codes of `assay check` (`--list` marking fast and off checks),
     `assay preset`, `assay builtin`, `assay findings` and `assay rule new` (the paths it creates, the layout it writes).
     The snapshot metrics command `assay measure` uses the same check configuration and the devenv's analyzer tools
@@ -85,7 +89,10 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   shape
   `devenv/module.nix` writes; `test/helpers.bash` builds one by hand.
 - One built-in check alone: `assay builtin <check>` (its `exec`), and the advisories on the change in lockfiles:
-  `assay builtin osv-scanner [--base <rev>] <lockfile>...` (osv-scanner on the PATH); a change's new code as JSON:
+  `assay builtin osv-scanner [--base <rev>] <lockfile>...` (osv-scanner on the PATH), and in `Cargo.lock`:
+  `assay builtin cargo-deny-advisories [--base <rev>]` (cargo-deny); mutation testing on the change:
+  `assay builtin mutation [--base <rev>] <language>...` (cargo-mutants for `rust`, the project's `stryker` for
+  `typescript`); a change's new code as JSON:
   `assay new-code`; the analyzer's findings on the change: `assay findings [--base <rev>] [--sarif]`;
   an ast-grep rule's scaffold:
   `assay rule new <kebab-name> [--lang <lang>] [--from <file>:<line>[-<line>]]`.
@@ -110,15 +117,16 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   first run and the axiom audit's failures; its other tests that change `lean/` pass `lake check` through a stub).
   While working, `devenv shell -- assay check [--fast] [<check>...]`; `git commit` runs `assay check --fast`.
 - `nix develop -c bats test`: the CLI against hand-written configurations in throwaway repos, with stubs for `devenv`,
-  `uv`, `pnpm` and `osv-scanner` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the
+  `uv`, `pnpm`, `osv-scanner`, `cargo-deny`, `cargo-mutants` and `stryker` (`test/stub/`); the base in `test/base.bats`, delegation in `test/delegate.bats`, the
   hits log
   in `test/hits.bats`, and `assay preset`, the `preset` check and the header line for a preset behind in `test/preset.bats`
   (with a synthetic later version of bash's preset), Python's preset, its development dependencies through the `uv`
   stub, the sections of other files that hold a tool's configuration and its settings in `pyproject.toml` (uv's
   cooldown) in `test/preset-python.bats`, TypeScript's preset, its directory and its development dependencies through
-  the `pnpm` stub in `test/preset-typescript.bats`, Scala's preset
+  the `pnpm` stub in `test/preset-typescript.bats`, Rust's preset in `test/preset-rust.bats`, Scala's preset
   and its `.scalafmt.conf` merges in `test/scala-preset.bats` (with a stub scalafmt), the advisory
-  comparison in `test/osv-scanner.bats` (synthetic advisory records), new code in `test/new-code.bats`, the guard in
+  comparison in `test/osv-scanner.bats` (synthetic advisory records) and Rust's in `test/cargo-deny.bats`, the
+  `mutation` check in `test/mutation.bats`, new code in `test/new-code.bats`, the guard in
   `test/guard.bats` (`checks-fast` through the `devenv` stub), the git hooks in `test/git-hook.bats`, and the check
   builder's script in `test/rules-check.bats`.
   The last three use `test/rules/example.json`, which `nix flake check` compares with the home-manager module's rendering
@@ -157,7 +165,10 @@ GitHub issues: read it, and the specifications it links, before changing behavio
   failing on its defect and printing its timings, in `test/devenv/scala.bats`; and TypeScript's fixture, built with
   `pnpm init` and `assay preset typescript` on the nixpkgs assay's `devenv.lock` pins (the flake's oxlint predates
   tsgolint 7), each check failing on its defect, at the root and in a `languages.javascript.directory`, with real pnpm,
-  npm's registry and OSV, in `test/devenv/typescript.bats`. The Python fixture uses real uv, PyPI
+  npm's registry and OSV, in `test/devenv/typescript.bats`, with its `mutation` on StrykerJS; and Rust's fixture,
+  built with `cargo init --lib` and `assay preset rust` on a fixed rust-overlay toolchain with `llvm-tools`, each check
+  failing on its defect, the advisory check on a RustSec advisory and `mutation` on a surviving mutant, with real
+  crates.io and RustSec's database, in `test/devenv/rust.bats`. The Python fixture uses real uv, PyPI
   and OSV for the clean scan, so the suite needs the network and takes a few minutes.
 - `nix develop -c shellcheck assay.sh nix/rules-check.sh test/*.bash test/devenv/*.bash test/stub/* devenv/bin/*`
 - `nix flake check`: shellcheck, `bats test`, the CLI's build and installed schema, `qlty --version` with no network,

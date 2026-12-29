@@ -1959,7 +1959,7 @@ ts_mutable() {
 # nothing into the project. Returns 1 when a mutant on new code survives (Survived, or NoCoverage: no test runs it), 127
 # when StrykerJS is missing.
 mutation_typescript() {
-	local out=$mutation_dir/typescript path first last rel rc=0 summary list
+	local out=$mutation_dir/typescript path first last rel rc=0 summary list ignored
 	local -a mutate=()
 	preset_here typescript
 	if ! sees_file "${here}package.json"; then
@@ -1984,7 +1984,12 @@ mutation_typescript() {
 		return 127
 	fi
 	mkdir -p -- "$out" || die "cannot create $out"
-	jq -n --arg out "$out" --args '{
+	# StrykerJS copies the project into a sandbox, reading no .gitignore: what git ignores (.devenv/, build output)
+	# stays out, each path anchored and escaped as a gitignore pattern. node_modules is linked into the sandbox anyway.
+	tmp_file ignored
+	git -C "$root/$here" ls-files -z --others --ignored --exclude-standard --directory >"$ignored" ||
+		die "cannot list the files git ignores in ${here:-.}"
+	jq -n --arg out "$out" --rawfile ignored "$ignored" --args '{
 		testRunner: "vitest",
 		plugins: ["@stryker-mutator/vitest-runner"],
 		reporters: ["json", "clear-text"],
@@ -1992,6 +1997,7 @@ mutation_typescript() {
 		tempDirName: "\($out)/tmp",
 		cleanTempDir: "always",
 		incremental: false,
+		ignorePatterns: [$ignored | split("\u0000")[] | select(. != "") | "/" + gsub("(?<c>[\\\\*?\\[\\]!#])"; "\\\(.c)")],
 		mutate: $ARGS.positional
 	}' "${mutate[@]}" >"$out/stryker.config.json" || die "cannot write $out/stryker.config.json"
 	echo "\$ stryker run $out/stryker.config.json (mutate: ${mutate[*]})"

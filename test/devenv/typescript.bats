@@ -74,9 +74,9 @@ typescript_project() {
 		'added dependency knip' 'added dependency fast-check' 'added dependency @types/node' 'wrote .assay-preset.json'
 	local f
 	for f in .oxfmtrc.json .oxlintrc.json pnpm-workspace.yaml tsconfig.json vitest.config.ts vitest.setup.ts; do
-		diff "$ASSAY/preset/typescript/1/$f" "$at$f"
+		diff "$ASSAY/preset/typescript/2/$f" "$at$f"
 	done
-	holds .assay-preset.json '{' '  "typescript": 1' '}'
+	holds .assay-preset.json '{' '  "typescript": 2' '}'
 	local dependency
 	for dependency in typescript vitest @vitest/coverage-v8 knip fast-check @types/node; do
 		jq -e --arg d "$dependency" '.devDependencies[$d]' "${at}package.json" >/dev/null
@@ -103,14 +103,14 @@ sources() {
 		'test("sum adds every value", () => {' '  expect(sum([1, 2, 3])).toBe(6);' '});' >"${at}test/sum.test.ts"
 }
 
-@test "TypeScript: --list shows oxlint and knip fast, dependency-cruiser off, three full; without package.json all are skipped" {
+@test "TypeScript: --list shows oxlint and knip fast, dependency-cruiser and mutation off, three full; without package.json all are skipped" {
 	consumer "$ASSAY_LANGUAGES"
 	devenv_nix '{ languages.javascript.enable = true; }'
 	in_devenv assay check --list
 	echo "$output"
 	[ "$status" -eq 0 ]
-	[ "$output" = "$(printf '%s\n' 'dependency-cruiser (fast, off)' 'knip (fast)' osv-scanner-typescript \
-		'oxlint (fast)' oxlint-type-aware vitest)" ]
+	[ "$output" = "$(printf '%s\n' 'dependency-cruiser (fast, off)' 'knip (fast)' 'mutation (off)' \
+		osv-scanner-typescript 'oxlint (fast)' oxlint-type-aware vitest)" ]
 	in_devenv assay check
 	echo "$output"
 	[ "$status" -eq 0 ]
@@ -303,4 +303,36 @@ sources() {
 	check_fails dependency-cruiser "src-not-test"
 	rm src/seven.ts test/six.ts
 	check_passes dependency-cruiser
+}
+
+@test "TypeScript: mutation, off by default, runs nothing; once on, assay preset adds StrykerJS, and a survivor fails" {
+	local gitdir
+	typescript_project
+	sources
+	printf '%s\n' 'export function double(value: number): number {' '  return value * 2;' '}' >src/double.ts
+	printf '%s\n' 'import { test } from "vitest";' '' 'import { double } from "../src/double.js";' '' \
+		'test("double runs", () => {' '  double(3);' '});' >test/double.test.ts
+	commit_all project
+	in_devenv assay check --list
+	[[ $output == *$'\n'"mutation (off)"$'\n'* ]]
+	typescript_devenv '' 'assay.checks.mutation.enable = true;'
+	in_devenv assay preset typescript
+	echo "$output"
+	[ "$status" -eq 0 ]
+	output_is 'added dependency @stryker-mutator/core' 'added dependency @stryker-mutator/vitest-runner'
+	commit_all "StrykerJS"
+	# The new code: the function, whose test asserts nothing.
+	printf '%s\n' 'export function triple(value: number): number {' '  return value * 3;' '}' >src/triple.ts
+	printf '%s\n' 'import { test } from "vitest";' '' 'import { triple } from "../src/triple.js";' '' \
+		'test("triple runs", () => {' '  triple(3);' '});' >test/triple.test.ts
+	check_fails mutation "typescript: survived: src/triple.ts:2:"
+	[[ $output == *"(Survived)"* ]]
+	printf '%s\n' 'import { expect, test } from "vitest";' '' 'import { triple } from "../src/triple.js";' '' \
+		'test("triple multiplies by three", () => {' '  expect(triple(3)).toBe(9);' '});' >test/triple.test.ts
+	check_passes mutation
+	gitdir=$(git rev-parse --absolute-git-dir)
+	grep -q ' 0 survived$' "$gitdir/assay/mutation.log"
+	# StrykerJS left nothing in the project.
+	run git status --porcelain --ignored -- reports .stryker-tmp stryker.log
+	[ -z "$output" ]
 }

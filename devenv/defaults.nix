@@ -6,7 +6,7 @@
 # the repo turns it on. test/defaults/*.json hold the configuration these give, which nix/checks.nix compares with the
 # module's and the bats suite runs. The built-in checks, which every repo runs, and the opt-in ones, off until a repo
 # turns them on, are here; each language's, on when the repo enables the language, in languages/ (TypeScript's with
-# languages.javascript.enable); and the mutation check, which Rust and TypeScript share.
+# languages.javascript.enable), the mutation check, which Rust and TypeScript share, among them.
 args@{
   config,
   lib,
@@ -14,7 +14,6 @@ args@{
 }:
 let
   javascript = config.languages.javascript or { enable = false; };
-  rust = config.languages.rust or { enable = false; };
   lean4 = config.languages.lean4 or { enable = false; };
 
   # languages.javascript.directory, relative to the repo root: "" at the root.
@@ -33,17 +32,6 @@ let
   # The analyzer: qlty where its static binary runs; radarlint, a JVM, only for the languages it analyzes.
   qlty = pkgs.callPackage ../nix/qlty.nix { };
   radarlint = pkgs.callPackage ../nix/radarlint.nix { };
-  # The languages the mutation check runs, each with the manifest it needs; with one alone, the check requires it.
-  mutationLanguages =
-    lib.optional rust.enable {
-      name = "rust";
-      manifest = "Cargo.toml";
-    }
-    ++ lib.optional javascript.enable {
-      name = "typescript";
-      manifest = lib.optionalString (javascriptDir != "") "${javascriptDir}/" + "package.json";
-    };
-
   radarlintNeeded = builtins.any (l: config.languages.${l}.enable or false) [
     "python"
     "scala"
@@ -129,21 +117,7 @@ in
     packages = [ pkgs.tlaplus18 ];
   };
 }
-// lib.optionalAttrs (mutationLanguages != [ ]) {
-  # Mutation testing on the change, Rust's (cargo-mutants --in-diff) and TypeScript's (StrykerJS over the change's
-  # lines), each language's command apart. Off by default: its cost scales with the change's size times the test
-  # suite, and each equivalent mutant needs an exception. Turning it on tightens, so a repo needs no reason. On, it
-  # fails when a mutant on new code survives. StrykerJS, which is not in nixpkgs, comes from the project's
-  # node_modules, where TypeScript's preset adds it while the check is on.
-  mutation = {
-    exec = lib.concatStringsSep " " ([ "assay builtin mutation" ] ++ map (l: l.name) mutationLanguages);
-    fast = false;
-    enable = false;
-    requires =
-      if builtins.length mutationLanguages == 1 then (builtins.head mutationLanguages).manifest else null;
-    packages = lib.optional rust.enable pkgs.cargo-mutants;
-  };
-}
+// import ./languages/mutation.nix args
 // import ./languages/nix.nix args
 // import ./languages/bash.nix args
 // import ./languages/python.nix args

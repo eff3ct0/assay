@@ -46,7 +46,10 @@ the repo's own settings; what the tree cannot meet yet is debt, held as below. T
 while an enabled language whose preset applies is missing from the record. A Python requirement whose lower bound is a
 release younger than seven days cannot lock under the cooldown: `assay preset` then exits 2 with uv's message and
 `pyproject.toml` as it was; lower the bound, let the package through with `exclude-newer-package`, or adopt a week
-later.
+later. Rust's preset holds its cooldown in a file, `.cargo/config.toml`, which leaves `Cargo.lock` as it is: a repo
+with a `.cargo/config.toml` of its own keeps it and adds the `[registry]` key by hand. A Rust repo that already has a
+`deny.toml` keeps it too, and extends it to the preset's sources; the licenses its dependencies use and the preset does
+not allow go in its `[licenses] allow` with the reason in a comment, which is the repo's decision, not debt.
 
 ### CI
 

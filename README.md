@@ -168,7 +168,8 @@ versions in. assay injects no configuration at run time.
 
 - With no language named, it takes every language the repo's devenv enables whose preset applies: bash's once the
   repo tracks a shell script, as `shfmt -f` finds them; Python's once `pyproject.toml` is at the root (tracked, or
-  untracked and not ignored); Scala's once `build.sbt` is, the same way; TypeScript's, which is JavaScript's
+  untracked and not ignored); Scala's once `build.sbt` is, the same way; Rust's once `Cargo.toml` is, the same way;
+  TypeScript's, which is JavaScript's
   (`languages.javascript.enable`; `languages.typescript` alone takes none), once `package.json` is in
   `languages.javascript.directory`, the same way. Nix has no preset. A language named is taken as given; one assay has
   no preset for is exit 2.
@@ -209,7 +210,8 @@ versions in. assay injects no configuration at run time.
   are the preset's. The agent extends it by hand.
 - When the repo configures the tool in another file the tool reads first (`shellcheckrc` for shellcheck, `.ruff.toml`
   for ruff, `.oxlintrc.jsonc` or `oxlint.config.ts` for oxlint, `.oxfmtrc.jsonc` or `oxfmt.config.ts` for oxfmt, any
-  `vitest.config.*` for Vitest, and `vite.config.*`, which Vitest reads without one), that file is the tool's: the
+  `vitest.config.*` for Vitest, and `vite.config.*`, which Vitest reads without one; `.deny.toml` or `.cargo/deny.toml`
+  for cargo-deny, and `.cargo/config`, which cargo reads in place of `.cargo/config.toml`), that file is the tool's: the
   preset writes none of its own beside it, which would silently replace it, and merges into it and shows it instead.
 - When the repo configures the tool in a section of a file of another format (`[tool.ruff]`, `[tool.pyright]` or
   `[tool.coverage]` in `pyproject.toml`; `[coverage:*]` in `setup.cfg` or `tox.ini`), that section is the tool's too:
@@ -404,14 +406,16 @@ assay builtin tla                                   TLC over the repo's TLA+ mod
 assay builtin lean                                  the repo's Lean proofs: build, axioms, vectors and links
 assay builtin osv-scanner [--base <rev>] <lockfile>...
                                                     no advisory on a dependency version the change adds or changes
+assay builtin cargo-deny-advisories [--base <rev>]  no RustSec advisory on a crate version the change adds or changes
+assay builtin mutation [--base <rev>] <language>... no mutant on new code survives: rust, typescript
 assay new-code [--base <rev>]                       the change's new code, as JSON
 ```
 
 The built-in checks that are assay's own code run as `assay builtin <check>`, which is their `exec`; an agent can run
 one alone. The language checks share [`assay builtin osv-scanner`](#advisories-on-the-change) for advisory
 comparisons. The base is `assay check`'s, from `ASSAY_BASE` when `assay check` runs them. Exit codes: `0` passed,
-`1` failed, `2` could not run, `127` the tool (gitleaks, ast-grep, qlty, radarlint, tlc, lake, osv-scanner) is
-missing. Outside the repo's devenv they re-execute themselves through it, as `assay check` does.
+`1` failed, `2` could not run, `127` the tool (gitleaks, ast-grep, qlty, radarlint, tlc, lake, osv-scanner,
+cargo-deny, cargo-mutants, stryker) is missing. Outside the repo's devenv they re-execute themselves through it, as `assay check` does.
 
 ## `assay findings`
 
@@ -504,13 +508,16 @@ and not ignored), though `bats` runs only the tracked `.bats` files as tests; no
 other ignored files are never read. Python's tools walk the tree from the root, each kept out of `.devenv/` and the
 venvs (below). With nothing to check, a check passes.
 
-| Language                                  | `--fast`                                                                   | full run only                                                           |
-| ----------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Nix, `languages.nix.enable`               | `nixfmt`, `statix`, `deadnix`, `nixf-tidy`                                 | `nix-flake-check` (`nix flake check`), requires `flake.nix`             |
-| bash, `languages.shell.enable`            | `shellcheck`, `shfmt`                                                      | `bats`, with `coverage`                                                 |
-| Python, `languages.python.enable`         | `ruff-check`, `ruff-format`, `vulture`, `deptry`; `import-linter`, when on | `pyright`, `pytest` with `coverage`, `osv-scanner`                      |
-| Scala, `languages.scala.enable`           | `scalafmt`                                                                 | `scala-compile`, `scalafix`, `scala-test` with `coverage`               |
-| TypeScript, `languages.javascript.enable` | `oxlint`, `knip`; `dependency-cruiser`, when on                            | `oxlint-type-aware`, `vitest` with `coverage`, `osv-scanner-typescript` |
+| Language                                  | `--fast`                                                                   | full run only                                                                 |
+| ----------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Nix, `languages.nix.enable`               | `nixfmt`, `statix`, `deadnix`, `nixf-tidy`                                 | `nix-flake-check` (`nix flake check`), requires `flake.nix`                   |
+| bash, `languages.shell.enable`            | `shellcheck`, `shfmt`                                                      | `bats`, with `coverage`                                                       |
+| Python, `languages.python.enable`         | `ruff-check`, `ruff-format`, `vulture`, `deptry`; `import-linter`, when on | `pyright`, `pytest` with `coverage`, `osv-scanner`                            |
+| Scala, `languages.scala.enable`           | `scalafmt`                                                                 | `scala-compile`, `scalafix`, `scala-test` with `coverage`                     |
+| TypeScript, `languages.javascript.enable` | `oxlint`, `knip`; `dependency-cruiser`, when on                            | `oxlint-type-aware`, `vitest` with `coverage`, `osv-scanner-typescript`       |
+| Rust, `languages.rust.enable`             | `cargo-fmt`, `cargo-shear`                                                 | `clippy`, `cargo-deny`, `cargo-deny-advisories`, `cargo-test` with `coverage` |
+
+Rust and TypeScript share one more, [`mutation`](#mutation-testing-on-the-change), off by default.
 
 - Nix's checks run over the `.nix` files; `nixf-tidy` runs with `--variable-lookup` on each file, and any diagnostic
   fails it, whatever its severity. Nix has no coverage tool, so a Nix repo has no coverage check.
@@ -599,9 +606,77 @@ venvs (below). With nothing to check, a check passes.
   - `osv-scanner-typescript`: `assay builtin osv-scanner pnpm-lock.yaml` (`<dir>/pnpm-lock.yaml`), from the root,
     [on the change](#advisories-on-the-change); named apart from Python's `osv-scanner`, which a repo with both runs
     too.
+- Rust's checks each require `Cargo.toml` at the root, and run from it. cargo, rustfmt and clippy are the repo's
+  toolchain, which `languages.rust` brings (the `rust` template's `rust-toolchain.toml`); cargo-shear, cargo-deny and
+  cargo-llvm-cov come from nixpkgs. Every cargo command takes the whole workspace (`--workspace`, `cargo fmt --all`):
+  at a workspace root whose `Cargo.toml` sets `default-members`, cargo would check only those. A `Cargo.toml` with no
+  target is a broken project, not an empty one: cargo fails on it, and so do the checks.
+  - `cargo-fmt`: `cargo fmt --all --check`, rustfmt's defaults (the preset has no `rustfmt.toml`); the fix is the same
+    command without `--check`.
+  - `cargo-shear`: `cargo shear`, a dependency the code never uses.
+  - `clippy`: `cargo clippy --workspace --all-targets -- -D warnings -F clippy::allow_attributes
+    -F clippy::allow_attributes_without_reason -A clippy::too_many_arguments`. Warnings fail. The two lints are
+    forbidden, not denied: a crate-level `#![allow(clippy::allow_attributes, clippy::allow_attributes_without_reason)]`
+    lifts a `-D`, while under `-F` it is a compile error (E0453). So every suppression is an `#[expect(<lint>, reason
+    = "<why>")]`, which `-D warnings` fails once it silences nothing ("this lint expectation is unfulfilled"):
+    suppressions expire. The `#[allow]` that a derive or another crate's macro emits is not the repo's, and clippy leaves
+    it alone. `too_many_arguments` is off because complexity has one source, qlty's smells. Every other lint's level
+    belongs to `Cargo.toml`'s `[lints]`, which the repo tightens when a correction asks; these flags override `[lints]`
+    in both directions.
+  - `cargo-deny`: `cargo deny check --allow license-not-encountered licenses bans sources`, which holds on the whole
+    tree through the preset's `deny.toml`: a license it does not allow, a banned crate, a crate from an unknown
+    registry or git repository. An allowed license no dependency uses is no defect.
+  - `cargo-deny-advisories`: `assay builtin cargo-deny-advisories`, [on the change](#advisories-on-the-change).
+  - `cargo-test`: `PROPTEST_RNG_SEED=$ASSAY_SEED assay-cargo-test "$ASSAY_DIR/cargo-test"` runs the workspace's tests
+    once under cargo-llvm-cov (`cargo llvm-cov --workspace --lcov`), whose LCOV report,
+    `$ASSAY_DIR/cargo-test/lcov.info`, lists every file compiled into a target, those no test calls at 0 hits.
+    cargo-llvm-cov needs the toolchain's `llvm-tools` component, which the repo's `rust-toolchain.toml` lists (the
+    `rust` template's does); nixpkgs' own Rust toolchain has none. proptest reads its seed from `PROPTEST_RNG_SEED`
+    from 1.7.0 on; a `Cargo.lock` that locks an older proptest fails the check before any test runs, naming it, since
+    its property tests would take a new seed on every run.
 - The commands call helpers the module puts on the PATH (`devenv/bin`): `assay-files [<glob>...]` (the files git sees
   that exist, NUL-terminated), `assay-nixf-tidy <file>...`, `assay-bats <dir>`, `assay-deptry`,
-  `assay-pytest <dir>`, `assay-vitest <dir>` and `assay-depcruise`.
+  `assay-pytest <dir>`, `assay-vitest <dir>`, `assay-depcruise` and `assay-cargo-test <dir>`.
+
+### Mutation testing on the change
+
+```
+assay builtin mutation [--base <rev>] <language>...
+```
+
+Coverage of new code counts the lines a test runs, not what it asserts: a test that calls a function and checks
+nothing covers it. A **mutant** is the code with one small change (`*` for `+`, a return value replaced); a test
+**catches** it when it fails on it. The `mutation` check, defined for Rust and TypeScript, mutates the change's new
+code and fails when a mutant **survives**: no test fails on it. No threshold.
+
+It is off by default: its cost scales with the size of the change times the test suite, and each equivalent mutant (a
+change no test could tell apart) needs an exception. Turning it on is a tightening, which an agent may do, and a repo
+whose owner accepts the cost does:
+
+```nix
+{ assay.checks.mutation.enable = true; }
+```
+
+- Each language runs its own command; its `exec` names the languages the repo enables (`assay builtin mutation rust
+  typescript`). A language whose project is missing (`Cargo.toml`, `package.json`) is skipped; with one language, the
+  check requires its file.
+- Rust: `cargo mutants --workspace --in-diff <the change's diff>`, the diff being the change's (untracked files
+  included), its output in `<git-dir>/assay/mutation/rust`. cargo-mutants comes from nixpkgs once the check is on. It
+  follows `default-members` without `--workspace`.
+- TypeScript: StrykerJS with its Vitest runner over the change's line ranges of the project's sources (tests, `*.d.ts`
+  and configuration files left out), from `languages.javascript.directory`, with a configuration, reports and sandbox
+  in `<git-dir>/assay/mutation/typescript`: the run writes nothing into the project. StrykerJS copies the project into
+  that sandbox, all but what git ignores (`.devenv/`, build output). StrykerJS is not in nixpkgs:
+  once the check is on, `assay preset typescript` adds `@stryker-mutator/core` and `@stryker-mutator/vitest-runner` to
+  the project's development dependencies; until it has, the check fails saying so (exit 127).
+- A mutant that times out counts as caught (it most likely made a loop endless); one that does not build
+  (cargo-mutants' unviable, StrykerJS's compile and runtime errors) does not count. A StrykerJS mutant no test runs
+  (`NoCoverage`) survives.
+- Output: each surviving mutant, then each language's count: `rust: 4 mutants on new code: 3 caught, 0 timed out
+  (caught), 0 unviable (not counted), 1 survived`.
+- An exception is a named, reasoned suppression in the code, which the [`suppressions`](#built-in-checks) check holds:
+  `#[mutants::skip] // <why>` (the `mutants` crate as a dependency), `// Stryker disable next-line <mutator>: <why>`.
+- A failing mutation check shows up as a hit in the metrics, as any check does.
 
 ### Advisories on the change
 
@@ -612,7 +687,8 @@ assay builtin osv-scanner [--base <rev>] <lockfile>...
 The advisory database changes without the code, so an advisory check over the whole tree would fail a change that
 passed yesterday, and block work that touches no dependency. So a language's `osv-scanner` check (Python's, on
 `uv.lock`) holds on the change: it fails only on an advisory on a dependency version the change adds or changes, with
-no severity threshold. TypeScript's, `osv-scanner-typescript`, does the same on `pnpm-lock.yaml`.
+no severity threshold. TypeScript's, `osv-scanner-typescript`, does the same on `pnpm-lock.yaml`. Rust's,
+`cargo-deny-advisories`, holds RustSec's advisories the same way, through cargo-deny (below).
 
 - One osv-scanner run scans each lockfile as the working tree has it and its copy at the base. An advisory, with its
   aliases, is new when the base's copy has none of its ids on the same package version (ecosystem, name, version):
@@ -623,6 +699,12 @@ no severity threshold. TypeScript's, `osv-scanner-typescript`, does the same on 
   advisory IDs, summary and fixed versions (when known). Move to a fixed version or leave the dependency out of the change; an
   advisory that does not apply goes in the repo's `osv-scanner.toml`, with its reason.
 - It needs the network (the OSV API), so the check runs in the full run only; osv-scanner failing is exit 2.
+- Rust's `assay builtin cargo-deny-advisories [--base <rev>]` runs `cargo-deny --format json check advisories` from the
+  root, with cargo-deny's own defaults, and fails on each advisory at severity error whose crate version `Cargo.lock`
+  did not lock at the base (without `Cargo.lock` at the base, every locked version is new). An error that carries no
+  advisory fails it too, shown as cargo-deny gives it. Each line gives the crate, its version, the advisory's id and
+  title, and cargo-deny's solution; an advisory that does not apply goes in `deny.toml`'s `[advisories] ignore`, with
+  its reason. It needs the network (RustSec's database); cargo-deny failing otherwise is exit 2.
 
 ### Python and uv's release-age cooldown
 
@@ -700,6 +782,24 @@ then retry `assay preset`:
 `pnpm` in `minimumReleaseAgeExclude`, as pnpm's message suggests, takes each new pnpm the day it is published, which
 is what the cooldown keeps out.
 
+### Rust and cargo's release-age cooldown
+
+Rust's preset writes `.cargo/config.toml` with a release-age cooldown: cargo resolves no crate version published less
+than seven days ago, unless `Cargo.lock` already holds it.
+
+```toml
+[registry]
+global-min-publish-age = "7 days"
+```
+
+- Cargo 1.100 and later read it (the `rust` template's `stable` channel does); an older cargo warns that it ignores the
+  key without `-Zmin-publish-age` and resolves as before. Locked versions stay: the cooldown holds back what a
+  resolution adds (`cargo add`, `cargo update`, a new lockfile), and `cargo update` says so ("as of 7 days ago").
+- When nothing older fits a requirement, cargo fails and suggests a lower requirement. A crate that must come in sooner,
+  such as an urgent security fix, goes through `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate>
+  --precise <version>`; a private registry gets its own `[registries.<name>] min-publish-age`.
+- cargo-deny has no cooldown of its own; cargo's is the one.
+
 ## Properties, and the `tla` and `lean` checks
 
 A **property** is a statement that holds for every input or every behaviour: a property-based test tries it on
@@ -709,7 +809,9 @@ to a Lean proof, and how to keep it next to the code. Property-based tests are o
 check with the fixed seed `ASSAY_SEED` and counted in its coverage of new code; they have no check of their own.
 TypeScript's preset gives fast-check the seed in `vitest.setup.ts`, which its `vitest.config.ts` names in `setupFiles`:
 `fc.configureGlobal` takes `seed` from `ASSAY_SEED` and `numRuns` from `ASSAY_CASES` when they are set, for many more
-cases than a run of `assay check` tries: `ASSAY_CASES=10000 pnpm vitest run`.
+cases than a run of `assay check` tries: `ASSAY_CASES=10000 pnpm vitest run`. Rust's test check passes the seed to
+proptest as `PROPTEST_RNG_SEED`, which proptest 1.7.0 and later read; the `assay-property` skill adds proptest with a
+repo's first property, since an unused one would fail cargo-shear.
 
 A TLA+ model lives in `tla/<Name>.tla` with its configuration `tla/<Name>.cfg`, at the root; a second configuration of a
 spec is an `MC<Name>` module that extends it. The `tla` check is an **opt-in check**: the module defines it, off, and a

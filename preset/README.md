@@ -48,6 +48,8 @@ tool's defaults.
 - Python's applies once `pyproject.toml` is at the root. Its files go at the root, where the tools run from.
 - Scala's applies once `build.sbt` is at the root (tracked, or untracked and not ignored, as its checks' `requires`
   finds it). Its files go at the root, where sbt and scalafmt read them.
+- Rust's applies once `Cargo.toml` is at the root, the same way. Its files go at the root, where cargo-deny reads
+  `deny.toml` and cargo `.cargo/config.toml`.
 - TypeScript's is JavaScript's (`languages.javascript.enable`), and applies once `package.json` is in
   `languages.javascript.directory`, the same way. Its files go there, where the tools run from and pnpm, tsgolint,
   Vitest and oxfmt (through its nested lookup, from the root) read them; the module passes the directory to
@@ -66,7 +68,8 @@ tool's defaults.
    `<N + 1>.dependencies` and `<N + 1>.manifest.toml` when there are, and make the change there. Never edit a version that has shipped: repos recorded at it merge from it.
 2. A file the new version drops stays in the repos that have it, which own it.
 3. The fixtures of `test/devenv/defaults.bats`, `test/devenv/python.bats`, `test/devenv/scala.bats` and
-   `test/devenv/typescript.bats` are built from the pinned version by `assay preset`, so assay's own tests prove what
+   `test/devenv/typescript.bats` and `test/devenv/rust.bats` are built from the pinned version by `assay preset`, so
+   assay's own tests prove what
    repos receive; adjust them with the change.
 4. A dependency the new version drops is removed from the projects that have it; one whose spec it changes is
    upgraded. For uv, direct version clauses are intersected and the project's extras kept. Where the change cannot
@@ -172,3 +175,27 @@ Every file is formatted as oxfmt formats it, and the `oxfmt` check passes over t
 module and test (hyperfine, 10 runs, warm), the type-aware check took 0.11 s (oxlint 1.91, tsgolint 7.0.2006), where
 ESLint 10.15 with typescript-eslint 8.74's `strictTypeChecked` and `projectService` took 0.92 s and `tsc --noEmit`
 (TypeScript 6.0.3, the newest typescript-eslint takes) 0.48 s: 1.40 s for the two checks it replaces.
+
+Version 2 is version 1 with StrykerJS for the `mutation` check: `2.dependencies` adds `@stryker-mutator/core` and
+`@stryker-mutator/vitest-runner` while that check is on ([README](../README.md#mutation-testing-on-the-change)). Files
+and the other dependencies are version 1's, so a repo at version 1 takes version 2 with nothing to change until it
+turns the check on.
+
+## Rust
+
+Version 1 applies with `languages.rust.enable` and a root `Cargo.toml`.
+
+- `deny.toml`: cargo-deny's `[licenses] allow` of MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
+  BSD-3-Clause, ISC, Unicode-3.0 and Zlib; `[licenses.private] ignore = true`, so that an unpublished crate
+  (`publish = false`) with no `license` passes; `[sources] unknown-registry` and `unknown-git` `deny`. Bans keep
+  cargo-deny's defaults. Advisories are the command's business: the `cargo-deny-advisories` check holds them on the
+  change.
+- `.cargo/config.toml`: `[registry] global-min-publish-age = "7 days"`, cargo's release-age cooldown (cargo 1.100 or
+  later; [README](../README.md#rust-and-cargos-release-age-cooldown)).
+- Nothing else: no `clippy.toml` (its `disallowed-*` lists come from corrections), no `rustfmt.toml` (rustfmt's
+  defaults), no `[lints]` in `Cargo.toml`, which the repo tightens when a correction asks.
+- No development dependency: an unused proptest would fail cargo-shear. The `assay-property` skill adds proptest with a
+  repo's first property.
+
+`test/devenv/rust.bats` builds the fixture from `cargo init --lib` (unpublished) and the preset, on the `rust`
+template's toolchain file at a fixed version, and proves each check failing on its defect and passing on its fix.

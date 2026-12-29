@@ -198,11 +198,21 @@ let
     // import ../devenv/languages/bash.nix args
     // import ../devenv/languages/python.nix args
     // import ../devenv/languages/typescript.nix args
+    // import ../devenv/languages/rust.nix args
   );
   nixRepo = withLanguages { languages.nix.enable = true; };
   shellRepo = withLanguages { languages.shell.enable = true; };
   pythonRepo = withLanguages { languages.python.enable = true; };
   typescriptRepo = withLanguages { languages.javascript.enable = true; };
+  rustRepo = withLanguages { languages.rust.enable = true; };
+  builtinRustMutation = evalBuiltin {
+    languages.rust.enable = true;
+    assay.checks.mutation.enable = true;
+  };
+  builtinBoth = evalBuiltin {
+    languages.rust.enable = true;
+    languages.javascript.enable = true;
+  };
   typescriptFrontend = withLanguages {
     languages.javascript = {
       enable = true;
@@ -249,6 +259,13 @@ let
       coverage = "$ASSAY_DIR/vitest/lcov.info";
     };
     osv-scanner-typescript = typescriptCheck requires false;
+  };
+
+  rustCheck = fast: {
+    inherit fast;
+    enable = true;
+    requires = "Cargo.toml";
+    coverage = null;
   };
 
   expectations = {
@@ -404,6 +421,53 @@ let
       &&
         typescriptFrontend.assay.checks.osv-scanner-typescript.exec
         == "assay builtin osv-scanner frontend/pnpm-lock.yaml";
+    "Rust's defaults, on with languages.rust: cargo-fmt and cargo-shear fast, clippy, cargo-deny, cargo-deny-advisories and cargo-test with its coverage report full, each requiring Cargo.toml" =
+      listed rustRepo == {
+        cargo-fmt = rustCheck true;
+        cargo-shear = rustCheck true;
+        clippy = rustCheck false;
+        cargo-deny = rustCheck false;
+        cargo-deny-advisories = rustCheck false;
+        cargo-test = rustCheck false // {
+          coverage = "$ASSAY_DIR/cargo-test/lcov.info";
+        };
+      };
+    "Rust's commands" =
+      lib.mapAttrs (_: c: c.exec) rustRepo.assay.checks == {
+        cargo-fmt = "cargo fmt --all --check";
+        cargo-shear = "cargo shear";
+        clippy = "cargo clippy --workspace --all-targets -- -D warnings -F clippy::allow_attributes -F clippy::allow_attributes_without_reason -A clippy::too_many_arguments";
+        cargo-deny = "cargo deny check --allow license-not-encountered licenses bans sources";
+        cargo-deny-advisories = "assay builtin cargo-deny-advisories";
+        cargo-test = ''PROPTEST_RNG_SEED=$ASSAY_SEED assay-cargo-test "$ASSAY_DIR/cargo-test"'';
+      };
+    "Rust's tools join the devenv: cargo-shear, cargo-deny, cargo-llvm-cov, the helpers and diff-cover" =
+      lib.all (t: builtins.elem t (names rustRepo)) [
+        "assay-check-helpers"
+        "cargo-shear"
+        "cargo-deny"
+        "cargo-llvm-cov"
+        "diff-cover"
+      ];
+    "the mutation check is off, for Rust, TypeScript or both, each language's command apart, requiring the one manifest" =
+      (listed builtinRust).mutation == {
+        fast = false;
+        enable = false;
+        requires = "Cargo.toml";
+        coverage = null;
+      }
+      && builtinRust.assay.checks.mutation.exec == "assay builtin mutation rust"
+      && builtinJavascript.assay.checks.mutation.exec == "assay builtin mutation typescript"
+      && builtinFrontend.assay.checks.mutation.requires == "frontend/package.json"
+      && builtinBoth.assay.checks.mutation.exec == "assay builtin mutation rust typescript"
+      && builtinBoth.assay.checks.mutation.requires == null
+      && !(builtinPlain.assay.checks ? mutation)
+      && !(builtinPython.assay.checks ? mutation);
+    "cargo-mutants joins the devenv only once the mutation check is on, which is no loosening" =
+      !(lib.elem "cargo-mutants" (names builtinRust))
+      && lib.elem "cargo-mutants" (names builtinRustMutation)
+      && (builtins.tryEval builtinRustMutation.env.ASSAY_CONFIG).success
+      && !(lib.elem "cargo-mutants" (names builtinJavascript));
     "a repo that enables languages.typescript alone gets none of TypeScript's checks" =
       (withLanguages { languages.typescript.enable = true; }).assay.checks == { };
     "turning dependency-cruiser on is no loosening" =
