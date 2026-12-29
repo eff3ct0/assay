@@ -12,9 +12,10 @@ The implementer role's ticket, from the orchestrator's tab:
 > critic's differential run) take a slot with `karakuri slot run -l "<ticket>: <what>" -- <cmd>` (it may wait: run it
 > in the background), and put this rule in every critic or subagent brief that runs heavy commands.
 
-The skill refuses model invocation; p3rkins's decision, relayed by t5h (their choice verbatim: "Desbloquear y
-arreglar"): implement the ticket without the skill, following the implementer role's own steps (worktree, TDD where it
-fits, push, pull request, critic, closing comment, `karakuri done`).
+The skill refuses model invocation. p3rkins chose the option "Desbloquear y arreglar (Recommended)", whose
+description reads, verbatim: "Digo a las dos pestañas que implementen sin el skill, siguiendo los pasos del rol
+(worktree, PR, crítico), y preparo un PR en karakuri para que fanout no mande un slash command". The other steps
+(TDD where it fits, the closing comment, `karakuri done`) come from the implementer role.
 
 The issue's body and comments are the specification: https://github.com/eff3ct0/assay/issues/9
 
