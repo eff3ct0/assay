@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "base": "32f20fe",
+  "head": "5ebd493e265c53e08f9a1a96754f7fcbbafe9ea9",
+  "recheck": true,
+  "author": { "vendor": "anthropic", "model": "unknown" },
+  "critic": { "vendor": "anthropic", "model": "claude-opus-5-5" },
+  "checks": [
+    { "name": "Done", "result": "pass", "evidence": "Failure fixed: PR #67 open at head 5ebd493; body names the preset 2 fast-check fix, the fixture fix and #66 as the known red bats test. Fix's tests: bats test/cargo-deny.bats test/mutation.bats test/defaults.bats -> 41/41 ok. devenv shell -- assay check --base 32f20fe -> 16/17 ok, bats 480 ok + 1 not ok (#211, the #66 dependency-cruiser test, left red per correction 4). diff-cover of new lines vs 32f20fe: 295 lines, 100%." },
+    { "name": "Resume", "result": "pass", "evidence": "Failure fixed: TASK.md at 5ebd493 quotes corrections 3 and 4 verbatim (grep -F on joined text: found); remaining steps say typescript.bats 10/11 with #66 left red ('leave it'); no step sends an agent to fix #66." },
+    { "name": "Verbatim", "result": "pass", "evidence": "No new briefs in the fix. TASK.md quotes of correction 3, correction 4 and p3rkins's decision found verbatim." },
+    { "name": "Differential", "result": "pass", "evidence": "Builtins absent at 32f20fe. Pre-fix 286850d vs fix 5ebd493 assay.sh, same stubs, 43 scenarios x2: 86 stdout/stderr/rc files identical; only the stub .calls files differ in temp path, same across two runs at one commit. Two untriggered die messages reworded in branch-new code, unreferenced." }
+  ]
+}
