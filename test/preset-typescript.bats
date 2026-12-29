@@ -277,7 +277,7 @@ typescript_version_1() {
 	holds "$PNPM_STUB_CALLS" './ add -D --config.confirmModulesPurge=false @stryker-mutator/core @stryker-mutator/vitest-runner'
 }
 
-@test "a repo at typescript's preset 1 takes version 2: its files are the same, and StrykerJS waits for the mutation check" {
+@test "a repo at typescript's preset 1 takes version 2: fast-check imported as a namespace, and StrykerJS waits for the mutation check" {
 	typescript_repo
 	typescript_version_1
 	"$assay" preset >/dev/null
@@ -287,11 +287,12 @@ typescript_version_1() {
 	run --separate-stderr "$assay" preset
 	echo "$output"
 	[ "$status" -eq 0 ]
-	output_is 'wrote .assay-preset.json'
+	output_is 'merged vitest.setup.ts' 'wrote .assay-preset.json'
 	[ ! -s "$PNPM_STUB_CALLS" ]
 	holds .assay-preset.json '{' '  "typescript": 2' '}'
 	local f
 	for f in "${preset_files[@]}"; do diff "$preset_dir/$f" "$f"; done
+	grep -qx 'import \* as fc from "fast-check";' vitest.setup.ts
 }
 
 @test "a later version removes a dependency it drops, from devDependencies only" {

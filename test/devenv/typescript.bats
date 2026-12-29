@@ -215,7 +215,7 @@ sources() {
 
 @test "TypeScript: with ASSAY_SEED, a failing fast-check property fails the same way on two runs" {
 	typescript_project
-	printf '%s\n' 'import fc from "fast-check";' 'import { test } from "vitest";' '' 'test("small", () => {' \
+	printf '%s\n' 'import * as fc from "fast-check";' 'import { test } from "vitest";' '' 'test("small", () => {' \
 		'  fc.assert(fc.property(fc.integer(), (n) => n < 1000));' '});' >"$T/property.test.ts"
 	mkdir test
 	cp "$T/property.test.ts" test/

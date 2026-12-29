@@ -177,9 +177,10 @@ ESLint 10.15 with typescript-eslint 8.74's `strictTypeChecked` and `projectServi
 (TypeScript 6.0.3, the newest typescript-eslint takes) 0.48 s: 1.40 s for the two checks it replaces.
 
 Version 2 is version 1 with StrykerJS for the `mutation` check: `2.dependencies` adds `@stryker-mutator/core` and
-`@stryker-mutator/vitest-runner` while that check is on ([README](../README.md#mutation-testing-on-the-change)). Files
-and the other dependencies are version 1's, so a repo at version 1 takes version 2 with nothing to change until it
-turns the check on.
+`@stryker-mutator/vitest-runner` while that check is on ([README](../README.md#mutation-testing-on-the-change)). Its
+`vitest.setup.ts` imports fast-check as a namespace (`import * as fc`): fast-check 5 has no default export, so version
+1's `import fc from "fast-check"` fails every test file once pnpm resolves fast-check 5. The other files and
+dependencies are version 1's; a repo at version 1 takes version 2 by merging that one line.
 
 ## Rust
 

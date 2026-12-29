@@ -59,10 +59,13 @@ The issue's body and comments are the specification: https://github.com/eff3ct0/
 
 ## Remaining steps
 
-1. Module: `devenv/languages/rust.nix`, `mutation` in `devenv/defaults.nix`, `test/defaults/rust.json`, `nix/checks.nix`.
-2. `assay.sh`: preset for rust, `builtin cargo-deny-advisories`, `builtin mutation`, usage text.
-3. `devenv/bin/assay-cargo-test`; presets `preset/rust/1`, `preset/typescript/2`.
-4. Bats with stubs (`test/stub/cargo`, `test/stub/cargo-deny`, `test/stub/stryker`), `test/devenv/rust.bats`, the
-   TypeScript fixture's mutation test.
-5. Docs: README.md, AGENTS.md, preset/README.md, docs/adoption.md, GLOSSARY.md.
-6. Critic, pull request, closing comment, `karakuri done`.
+Done: module (`devenv/languages/rust.nix`, `devenv/languages/mutation.nix`), `assay.sh` (Rust preset,
+`builtin cargo-deny-advisories`, `builtin mutation`), `assay-cargo-test`, presets `rust/1` and `typescript/2`, stub
+bats tests, `test/devenv/rust.bats` (8/8 green), docs. TypeScript preset 2 also fixes version 1's
+`import fc from "fast-check"` (fast-check 5 has no default export); the orchestrator agreed: keep it, say it in the PR
+body, no other change outside #9.
+
+1. Green: `test/devenv/typescript.bats` (whole file) and `nix flake check`; then `devenv test`.
+2. Critic (codex), fixes, one recheck; git note under refs/notes/critic.
+3. Pull request (mention the fast-check fix), closing comment on #9 with the verdict, remove this file,
+   `karakuri done`.
