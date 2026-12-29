@@ -19,6 +19,16 @@ description reads, verbatim: "Digo a las dos pestañas que implementen sin el sk
 
 The issue's body and comments are the specification: https://github.com/eff3ct0/assay/issues/9
 
+Corrections from the orchestrator, verbatim:
+
+- On TypeScript preset 1's `import fc from "fast-check"` (fast-check 5 has no default export), fixed in preset 2:
+  "Noted, passed to p3rkins. Keep the fix in your TypeScript preset 2 as you describe and say it in the PR body; no
+  other change outside #9."
+- On two pre-existing red tests in `test/devenv/typescript.bats` ((1) the fast-check property fixture's same import;
+  (2) the dependency-cruiser test expecting "dependency-cruiser read none of the TypeScript sources"): "(1) yes: fix
+  that fixture's fast-check import in your branch, same cause as the preset 2 fix; say it in the PR body. (2) leave it:
+  filed as https://github.com/eff3ct0/assay/issues/66; name it in the PR body as the known red bats test."
+
 ## Findings ("To verify")
 
 - cargo-mutants 27.1 writes `mutants.out/outcomes.json`: `outcomes[].summary` is `Success` (baseline), `CaughtMutant`,
@@ -61,12 +71,12 @@ The issue's body and comments are the specification: https://github.com/eff3ct0/
 ## Remaining steps
 
 Done: module (`devenv/languages/rust.nix`, `devenv/languages/mutation.nix`), `assay.sh` (Rust preset,
-`builtin cargo-deny-advisories`, `builtin mutation`), `assay-cargo-test`, presets `rust/1` and `typescript/2`, stub
-bats tests, `test/devenv/rust.bats` (8/8 green), docs. TypeScript preset 2 also fixes version 1's
-`import fc from "fast-check"` (fast-check 5 has no default export); the orchestrator agreed: keep it, say it in the PR
-body, no other change outside #9.
+`builtin cargo-deny-advisories`, `builtin mutation`), `assay-cargo-test`, presets `rust/1` and `typescript/2` (with the
+fast-check fix), stub bats tests, `test/devenv/rust.bats` (8/8), `test/devenv/typescript.bats` (10/11: only the
+dependency-cruiser test, #66, stays red, as the orchestrator said; leave it), docs, `nix flake check`, 100% coverage of
+new lines on kcov's report, pull request (its body names the fast-check fix and #66).
 
-1. Green: `test/devenv/typescript.bats` (whole file) and `nix flake check`; then `devenv test`.
-2. Critic (codex), fixes, one recheck; git note under refs/notes/critic.
-3. Pull request (mention the fast-check fix), closing comment on #9 with the verdict, remove this file,
-   `karakuri done`.
+1. The first critic (critic-1798550166) failed Done (no pull request yet) and Resume (this file lacked the corrections
+   above). Fixed; a recheck critic checks exactly those two failures and the fix's diff.
+2. Git notes under refs/notes/critic for each verdict; closing comment on #9 with the verdicts as they came; remove
+   this file; `karakuri done`.
