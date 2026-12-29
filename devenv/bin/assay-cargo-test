@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# assay-cargo-test <dir>: Rust's test check, run from the repo root. Runs the whole workspace's tests once under
+# cargo-llvm-cov, which writes its LCOV report to <dir>/lcov.info and lists every file compiled into a target, those no
+# test calls at 0 hits. proptest's seed is PROPTEST_RNG_SEED, which the check sets to ASSAY_SEED; proptest reads it from
+# 1.7.0, so a Cargo.lock that locks an older proptest fails before any test runs, naming it, since its property tests
+# would take a random seed on every run.
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+	echo "usage: assay-cargo-test <dir>" >&2
+	exit 2
+fi
+if ! command -v cargo-llvm-cov >/dev/null; then
+	echo "cargo-llvm-cov is not on the PATH: assay's module brings it with languages.rust.enable"
+	exit 127
+fi
+out=$(realpath -m "$1")
+
+# Every proptest version Cargo.lock locks, older than 1.7.0.
+if [ -f Cargo.lock ]; then
+	old=$(awk '
+		/^\[\[package\]\][ \t]*$/ { inpkg = 1; name = ""; next }
+		/^\[/ { inpkg = 0; next }
+		inpkg && /^name[ \t]*=/ { name = $0; sub(/^name[ \t]*=[ \t]*"/, "", name); sub(/".*/, "", name) }
+		inpkg && name == "proptest" && /^version[ \t]*=/ {
+			v = $0; sub(/^version[ \t]*=[ \t]*"/, "", v); sub(/".*/, "", v)
+			split(v, p, /[.+-]/)
+			if (p[1] + 0 < 1 || (p[1] + 0 == 1 && p[2] + 0 < 7)) print v
+			inpkg = 0
+		}' Cargo.lock)
+	if [ -n "$old" ]; then
+		versions=$(paste -sd, - <<<"$old")
+		echo "Cargo.lock locks proptest ${versions//,/, }, which ignores PROPTEST_RNG_SEED:" \
+			"its property tests would take a new random seed on every run. Move it to 1.7.0 or later" \
+			"(cargo update -p proptest)."
+		exit 1
+	fi
+fi
+
+mkdir -p "$out"
+cov=(cargo llvm-cov --workspace --lcov --output-path "$out/lcov.info")
+echo "\$ PROPTEST_RNG_SEED=${PROPTEST_RNG_SEED:-} ${cov[*]}"
+"${cov[@]}"

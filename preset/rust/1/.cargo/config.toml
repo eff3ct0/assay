@@ -1,0 +1,4 @@
+# A release-age cooldown: cargo (1.100 or later) resolves no crate version published less than seven days ago, unless
+# Cargo.lock already holds it.
+[registry]
+global-min-publish-age = "7 days"

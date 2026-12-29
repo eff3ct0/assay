@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# A stand-in for cargo-deny in the CLI's tests: `cargo-deny --format json check advisories` reads Cargo.lock in the
+# current directory and the advisory database CARGO_DENY_STUB_DB, lines "<crate> <version> <id>", and prints on stderr,
+# as cargo-deny 0.20 does in JSON, one diagnostic at severity error for each locked crate version the database names
+# (the title "<id>'s title", and a solution note), then the summary. Exit 1 when it printed a diagnostic, else 0. With
+# CARGO_DENY_STUB_OTHER set, it adds an error that carries no advisory; with CARGO_DENY_STUB_FAIL set, it fails as on a
+# broken configuration (exit 2). Each call appends its directory to CARGO_DENY_STUB_CALLS when that is set.
+set -euo pipefail
+
+if [ "$*" != "--format json check advisories" ]; then
+	echo "cargo-deny stub: unexpected arguments: $*" >&2
+	exit 64
+fi
+if [ -n "${CARGO_DENY_STUB_CALLS:-}" ]; then pwd >>"$CARGO_DENY_STUB_CALLS"; fi
+if [ -n "${CARGO_DENY_STUB_FAIL:-}" ]; then
+	echo '{"type":"log","fields":{"level":"ERROR","message":"failed to load config: deny.toml: unknown field"}}' >&2
+	exit 2
+fi
+errors=0
+locked=$(awk '/^\[\[package\]\]/ { n = ""; next } /^name = / { n = $3 } /^version = / && n != "" { print n " " $3; n = "" }' \
+	Cargo.lock 2>/dev/null | tr -d '"')
+while read -r crate version id; do
+	[ -n "$crate" ] || continue
+	if grep -qxF "$crate $version" <<<"$locked"; then
+		jq -nc --arg c "$crate" --arg v "$version" --arg id "$id" '{type: "diagnostic", fields: {
+			severity: "error", code: "vulnerability", message: "\($id)'"'"'s title",
+			advisory: {id: $id, package: $c, title: "\($id)'"'"'s title"},
+			graphs: [{Krate: {name: $c, version: $v}}],
+			notes: ["ID: \($id)", "Solution: Upgrade to >=\($v).1 (try `cargo update -p \($c)`)"]}}' >&2
+		errors=$((errors + 1))
+	fi
+done <"${CARGO_DENY_STUB_DB:-/dev/null}"
+if [ -n "${CARGO_DENY_STUB_OTHER:-}" ]; then
+	jq -nc '{type: "diagnostic", fields: {severity: "error", code: "unknown-advisory-db",
+		message: "the advisory database is not a git repository"}}' >&2
+	errors=$((errors + 1))
+fi
+jq -nc --argjson e "$errors" '{type: "summary", fields: {advisories: {errors: $e, warnings: 0, notes: 0, helps: 0}}}' >&2
+if [ "$errors" -gt 0 ]; then exit 1; fi

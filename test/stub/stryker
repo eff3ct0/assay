@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# A stand-in for StrykerJS in the CLI's tests: `stryker run <configuration>`. Appends the directory it runs from and the
+# configuration's mutate list to STRYKER_STUB_CALLS when that is set, and copies the configuration to
+# STRYKER_STUB_CONFIG when that is set. Each line of a range in mutate ("<file>:<first>-<last>") that holds a marker
+# comment is one mutant: `// survives` Survived, `// nocov` NoCoverage, `// caught` Killed, `// timeout` Timeout,
+# `// compile-error` CompileError, `// ignored` Ignored. It writes the report to jsonReporter.fileName, as StrykerJS 10
+# does, and exits 0; with STRYKER_STUB_FAIL set, exits 1 writing nothing.
+set -euo pipefail
+
+if [ "${1:-}" != run ] || [ $# -ne 2 ]; then
+	echo "stryker stub: unexpected arguments: $*" >&2
+	exit 64
+fi
+config=$2
+if [ -n "${STRYKER_STUB_CALLS:-}" ]; then
+	mutate=$(jq -r '.mutate | join(" ")' "$config")
+	printf '%s: %s\n' "$PWD" "$mutate" >>"$STRYKER_STUB_CALLS"
+fi
+if [ -n "${STRYKER_STUB_CONFIG:-}" ]; then cp -- "$config" "$STRYKER_STUB_CONFIG"; fi
+if [ -n "${STRYKER_STUB_FAIL:-}" ]; then
+	echo "Error: Could not inject [class ChildProcessTestRunnerWorker]" >&2
+	exit 1
+fi
+report=$(jq -r .jsonReporter.fileName "$config")
+mkdir -p "$(dirname "$report")"
+jq -r '.mutate[]' "$config" | while IFS= read -r range; do
+	file=${range%:*}
+	span=${range##*:}
+	awk -v f="$file" -v first="${span%-*}" -v last="${span#*-}" 'NR >= first && NR <= last &&
+		match($0, /\/\/ (survives|nocov|caught|timeout|compile-error|ignored)/) {
+		print f "\t" NR "\t" substr($0, RSTART + 3, RLENGTH - 3) }' "$file"
+done | jq -R -s '
+	split("\n") | map(select(. != "") | split("\t"))
+	| {survives: "Survived", nocov: "NoCoverage", caught: "Killed", timeout: "Timeout", "compile-error": "CompileError",
+		ignored: "Ignored"} as $s
+	| {schemaVersion: "2", thresholds: {high: 80, low: 60},
+		files: (group_by(.[0]) | map({key: .[0][0], value: {language: "typescript", source: "",
+			mutants: [.[] | {id: "\(.[1])", mutatorName: "ArithmeticOperator", replacement: "x / 2", status: $s[.[2]],
+				location: {start: {line: (.[1] | tonumber), column: 10}, end: {line: (.[1] | tonumber), column: 15}}}]}})
+			| from_entries)}' >"$report"
+echo "Done in 0 seconds."

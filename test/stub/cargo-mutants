@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# A stand-in for cargo-mutants in the CLI's tests, called as cargo calls it: `cargo-mutants mutants [<option>...]
+# --in-diff <diff> --output <dir>`. Appends its arguments, the diff's path left out, to CARGO_MUTANTS_STUB_CALLS when
+# that is set, and copies the diff to CARGO_MUTANTS_STUB_DIFF when that is set. An empty diff prints "INFO Diff file is
+# empty" and exits 0, writing nothing. Otherwise each line the diff adds to a .rs file that holds a marker comment is a
+# mutant on new
+# code: `// survives` missed, `// caught` caught, `// timeout` timed out, `// unviable` unviable. It writes
+# <dir>/mutants.out/outcomes.json as cargo-mutants 27 does (the baseline first) and exits as it does: 3 with a timeout,
+# else 2 with a missed mutant, else 0. CARGO_MUTANTS_STUB_EXIT=4 fails the baseline (exit 4, no mutant tested).
+set -euo pipefail
+
+[ "${1:-}" = mutants ] || {
+	echo "cargo-mutants stub: expected 'mutants' first: $*" >&2
+	exit 64
+}
+shift
+diff='' out='' args=()
+while [ $# -gt 0 ]; do
+	case $1 in
+	--in-diff)
+		diff=$2
+		args+=("$1" '<diff>')
+		shift
+		;;
+	--output | --colors)
+		args+=("$1" "$2")
+		if [ "$1" = --output ]; then out=$2; fi
+		shift
+		;;
+	*) args+=("$1") ;;
+	esac
+	shift
+done
+if [ -n "${CARGO_MUTANTS_STUB_CALLS:-}" ]; then echo "${args[*]}" >>"$CARGO_MUTANTS_STUB_CALLS"; fi
+if [ -n "${CARGO_MUTANTS_STUB_DIFF:-}" ]; then cp -- "$diff" "$CARGO_MUTANTS_STUB_DIFF"; fi
+if [ ! -s "$diff" ]; then
+	echo " INFO Diff file is empty"
+	exit 0
+fi
+if [ "${CARGO_MUTANTS_STUB_EXIT:-}" = 4 ]; then
+	echo "FAILED   Unmutated baseline"
+	exit 4
+fi
+mkdir -p "$out/mutants.out"
+awk '
+	/^\+\+\+ / { file = substr($0, 7); rust = file ~ /\.rs$/; next }
+	/^@@ / { split($3, w, ","); line = substr(w[1], 2) + 0; next }
+	/^\+/ && rust {
+		if (match($0, /\/\/ (survives|caught|timeout|unviable)/)) {
+			kind = substr($0, RSTART + 3, RLENGTH - 3)
+			print kind "\t" file "\t" line
+		}
+		line++
+	}' "$diff" | jq -R -s '
+	split("\n") | map(select(. != "") | split("\t")) as $m
+	| {survives: "MissedMutant", caught: "CaughtMutant", timeout: "Timeout", unviable: "Unviable"} as $s
+	| def n($k): [$m[] | select(.[0] == $k)] | length;
+	{outcomes: ([{summary: "Success", scenario: "Baseline"}]
+		+ [$m[] | {summary: $s[.[0]], scenario: {Mutant: {name: "\(.[1]):\(.[2]):5: replace with \(.[0])", file: .[1]}}}]),
+	 total_mutants: ($m | length), missed: n("survives"), caught: n("caught"), timeout: n("timeout"),
+	 unviable: n("unviable"), success: 0}' >"$out/mutants.out/outcomes.json"
+for kind in survives timeout; do
+	if jq -e --arg k "$kind" '.[if $k == "survives" then "missed" else "timeout" end] > 0' \
+		"$out/mutants.out/outcomes.json" >/dev/null; then
+		found=$kind
+	fi
+done
+jq -r '"\(.total_mutants) mutants tested: \(.missed) missed, \(.caught) caught"' "$out/mutants.out/outcomes.json"
+case ${found:-} in
+timeout) exit 3 ;;
+survives) exit 2 ;;
+*) exit 0 ;;
+esac

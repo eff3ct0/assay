@@ -103,6 +103,7 @@ let
   builtinPlain = evalBuiltin { };
   builtinJavascript = evalBuiltin { languages.javascript.enable = true; };
   builtinPython = evalBuiltin { languages.python.enable = true; };
+  builtinRust = evalBuiltin { languages.rust.enable = true; };
   builtinLoosened = evalBuiltin {
     assay.findings = {
       smells.function_complexity = {
@@ -937,6 +938,7 @@ in
         same ${builtinJavascript.env.ASSAY_CONFIG} ${../test/defaults/javascript.json}
         same ${builtinFrontend.env.ASSAY_CONFIG} ${../test/defaults/javascript-frontend.json}
         same ${builtinPython.env.ASSAY_CONFIG} ${../test/defaults/python.json}
+        same ${builtinRust.env.ASSAY_CONFIG} ${../test/defaults/rust.json}
         # Turning the tla check on is no loosening; nor is the lean check's, by itself or with the language.
         jq -e '.checks.tla.enable and .loosenings == []' ${builtinTla.env.ASSAY_CONFIG}
         jq -e '.checks.lean.enable and .loosenings == []' ${builtinLean.env.ASSAY_CONFIG}
