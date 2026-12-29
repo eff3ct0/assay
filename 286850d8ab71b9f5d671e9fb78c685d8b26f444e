@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "base": "32f20fec639229e681f9b4622642f085412252bc",
+  "head": "286850d",
+  "recheck": false,
+  "author": { "vendor": "anthropic", "model": "unknown" },
+  "critic": { "vendor": "anthropic", "model": "claude-opus-5-5" },
+  "checks": [
+    { "name": "Done", "result": "fail", "evidence": "Every acceptance criterion passes: test/devenv/rust.bats 8/8 ok; typescript.bats ok 11 (mutation), 10/11 with only #66 red (red at base twice); bats test 420/420; cargo 1.101 rejects a bad global-min-publish-age, so it knows the key. Full devenv shell -- assay check: 16/17 ok, bats 479/480 (only #66), 1036 s; diff-cover by hand 91%. Fail: no pull request exists (gh pr list --head agent/rust-preset-mutation empty), although p3rkins's choice says 'siguiendo los pasos del rol (worktree, PR, crítico)' and corrections 3 and 4 need the PR body." },
+    { "name": "Resume", "result": "fail", "evidence": "TASK.md omits corrections 3 and 4 (fixture fix to report in the PR body; leave the dependency-cruiser test red, #66, named in the PR body), and its step 1 says to get test/devenv/typescript.bats green as a whole file, which contradicts correction 4." },
+    { "name": "Verbatim", "result": "pass", "evidence": "TASK.md quotes p3rkins's option and description exactly as in correction 2; the subagent briefs rely on no text of p3rkins; the issue's clippy flags, PROPTEST_RNG_SEED=$ASSAY_SEED and deny.toml values appear unchanged." },
+    { "name": "Differential", "result": "pass", "evidence": "Base's bats suite: 389/389 at base, 381/389 on head; all 8 differences come from the requested rust preset list entry and TypeScript preset 2 (fast-check import, real version 2 where the base tests had a synthetic one). CLI runs (check --list x4, new-code, preset bash, builtin preset, builtin suppressions) are identical; only the usage lines, the preset list and the two new builtins differ, as requested. The base's devenv suite was not rerun on head (>15 min)." }
+  ]
+}
