@@ -19,5 +19,9 @@ jobs:
       # The lean check's tests run lake check, whose sandbox is bubblewrap: Ubuntu's AppArmor restricts the
       # unprivileged user namespaces it needs.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: nix profile add nixpkgs#devenv
+      # devenv comes from a fixed nixpkgs commit, not from nixpkgs-unstable at run time: a channel that moves gave CI an
+      # uncached devenv one day and a cached one the next. Move it on purpose, to a commit whose devenv is in the cache:
+      # nix path-info --store https://cache.nixos.org "$(nix eval --raw github:NixOS/nixpkgs/<commit>#devenv.outPath)"
+      # and see a run through: devenv 2.4.0 hung in devenv test, downloading devenv.lock's nixpkgs, in most runs.
+      - run: nix profile add github:NixOS/nixpkgs/6c59ec34264d197018d9025e28ee7dbfca99c74b#devenv
       - run: devenv test
