@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "base": "58dd94b8db00fc0722fc6de1223dc659c630bad0",
+  "head": "07b1b8b8d69b6f62be0b3094096bdb18816e33d3",
+  "recheck": false,
+  "author": {
+    "vendor": "anthropic",
+    "model": "claude-opus-5-6"
+  },
+  "critic": {
+    "vendor": "anthropic",
+    "model": "claude-opus-5-6"
+  },
+  "checks": [
+    {
+      "name": "Done",
+      "result": "pass",
+      "evidence": "With kcov's classes reversed, the test fails at base (0.727 0.000, line 330) and passes at head, in nix develop and devenv shell; with the files' rates swapped it fails at head. bats test/defaults.bats: 18/18. assay check --base 58dd94b: exit 1, only bats fails, on the six typescript.bats tests of #70 and #66 that also fail at base; test 126 ok. CI run 52799758701: nix-flake-check ok in 212.23s, bats FAIL, its failing tests not readable in the truncated log."
+    },
+    {
+      "name": "Resume",
+      "result": "pass",
+      "evidence": "One commit in one file, pushed as PR #73, clean worktree; the commit message gives cause, decision and Closes #71."
+    },
+    {
+      "name": "Verbatim",
+      "result": "pass",
+      "evidence": "The brief states no other agent was briefed; the issue's figures are unchanged in the test, keyed by file."
+    },
+    {
+      "name": "Differential",
+      "result": "pass",
+      "evidence": "bats test/defaults.bats: identical stdout and exit 0, stderr identical after normalising temporary paths and line numbers. assay check --base 58dd94b: exit 1 at both, same result per check and the same ok/not ok lines over 440 tests; only timings differ."
+    }
+  ]
+}
