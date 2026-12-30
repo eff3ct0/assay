@@ -62,12 +62,16 @@ listed() {
 	[ "$status" -eq 0 ]
 }
 
+# class_file: awk rules that set f to the file of each <class>, relative to the directory root names (ending in /).
+class_file='
+    /<source>/ { src = $0; sub(/.*<source>/, "", src); sub(/<\/source>.*/, "", src) }
+    /<class / { f = $0; sub(/.*filename="/, "", f); sub(/".*/, "", f); if (f !~ /^\//) f = src (src ~ /\/$/ ? "" : "/") f; sub("^" root, "", f) }
+'
+
 # hits <cobertura.xml>: each line the report lists, as <file>:<line>:<hits>, the file relative to the current
 # directory.
 hits() {
-	awk -v root="$PWD/" '
-    /<source>/ { src = $0; sub(/.*<source>/, "", src); sub(/<\/source>.*/, "", src) }
-    /<class / { f = $0; sub(/.*filename="/, "", f); sub(/".*/, "", f); if (f !~ /^\//) f = src (src ~ /\/$/ ? "" : "/") f; sub("^" root, "", f) }
+	awk -v root="$PWD/" "$class_file"'
     /<line / { n = $0; sub(/.*number="/, "", n); sub(/".*/, "", n); h = $0; sub(/.*hits="/, "", h); sub(/".*/, "", h); print f ":" n ":" h }
   ' "$1" >"$T/hits" || return
 	LC_ALL=C sort -t: -k1,1 -k2,2n "$T/hits"
@@ -284,12 +288,16 @@ fake_deptry() {
 	[ "${lines[-1]}" = '(.*/)?conftest\.py' ]
 }
 
-# counters <cobertura.xml>: the root's, then each package's, lines-covered and lines-valid, then each class's line-rate.
+# counters <cobertura.xml>: the root's, then each package's, lines-covered and lines-valid, then each class's
+# line-rate, as <file>:<line-rate>, sorted: kcov writes the classes in no fixed order.
 counters() {
 	awk '
     /<coverage |<package / { c = $0; sub(/.*lines-covered="/, "", c); sub(/".*/, "", c); v = $0; sub(/.*lines-valid="/, "", v); sub(/".*/, "", v); print c "/" v }
-    /<class / { r = $0; sub(/.*line-rate="/, "", r); sub(/".*/, "", r); print r }
-  ' "$1"
+  ' "$1" || return
+	awk -v root="$PWD/" "$class_file"'
+    /<class / { r = $0; sub(/.*line-rate="/, "", r); sub(/".*/, "", r); print f ":" r }
+  ' "$1" >"$T/rates" || return
+	LC_ALL=C sort "$T/rates"
 }
 
 @test "assay-bats gives each line of a multi-line string the most hits of the string and its statement's first line" {
@@ -327,7 +335,7 @@ SH
 	[ "$output" = "$(printf '%s\n' broken.sh:1:0 broken.sh:2:0 broken.sh:3:0 multi.sh:1:1 multi.sh:2:1 multi.sh:3:1 multi.sh:4:1 multi.sh:5:1 multi.sh:6:1 multi.sh:9:1 multi.sh:10:1 multi.sh:14:0 multi.sh:15:0 multi.sh:16:0)" ]
 	run counters .git/assay/kcov/bats/cobertura.xml
 	echo "$output"
-	[ "$output" = "$(printf '%s\n' 8/14 8/14 0.000 0.727)" ]
+	[ "$output" = "$(printf '%s\n' 8/14 8/14 broken.sh:0.000 multi.sh:0.727)" ]
 }
 
 # fake_vitest: a vitest that prints its arguments, one per line, writes an LCOV report into the reportsDirectory it is
