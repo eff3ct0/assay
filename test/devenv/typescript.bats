@@ -294,7 +294,15 @@ sources() {
 	dependency_cruiser ''
 	printf '%s\n' 'import { sum } from "../src/sum.js";' '' 'export const six = sum([1, 2, 3]);' >test/six.ts
 	printf '%s\n' 'import { six } from "../test/six.js";' '' 'export const seven = six + 1;' >src/seven.ts
-	# dependency-cruiser 18 reads no TypeScript 7.0 through TypeScript's API: the check fails rather than pass.
+	# dependency-cruiser 18 reads the sources through the API of the TypeScript the preset adds (7.1 or later).
+	check_fails dependency-cruiser "src-not-test"
+	[[ $output != *"read none of the TypeScript sources"* ]]
+	# Without the import from test/, the rule holds.
+	mv src/seven.ts seven.ts.kept
+	check_passes dependency-cruiser
+	mv seven.ts.kept src/seven.ts
+	# It reads nothing through TypeScript 7.0's: the check fails rather than pass.
+	devenv shell -- pnpm add -D typescript@7.0.2
 	check_fails dependency-cruiser "dependency-cruiser read none of the TypeScript sources"
 	# swc reads it; its build script is not needed.
 	printf '%s\n' 'minimumReleaseAge: 10080' 'allowBuilds:' '  "@swc/core": false' >pnpm-workspace.yaml
