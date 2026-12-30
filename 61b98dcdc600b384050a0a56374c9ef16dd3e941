@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "base": "58dd94b8db00fc0722fc6de1223dc659c630bad0",
+  "head": "61b98dcdc600b384050a0a56374c9ef16dd3e941",
+  "recheck": false,
+  "author": { "vendor": "anthropic", "model": "claude-opus-5-6" },
+  "critic": { "vendor": "anthropic", "model": "claude-opus-5-6" },
+  "checks": [
+    { "name": "Done", "result": "pass", "evidence": "`nix develop -c bats -f 'dependency-cruiser, once on' test/devenv/typescript.bats`: exit 1 at base (error src-not-test: src/seven.ts → test/six.ts), exit 0 at head (ok 1). With assay-depcruise's guard disabled, the head test exits 1. `devenv shell -- assay check` at head: exit 1, 1 of 17 checks failed (bats), on tests 183, 185, 186, 187 and 189, which also fail at base; fast-check 5 (#70), out of scope by the request." },
+    { "name": "Resume", "result": "pass", "evidence": "By reading: one commit, one file (+9 -1); the issue, commit message and test comments give cause, decision and steps." },
+    { "name": "Verbatim", "result": "pass", "evidence": "No briefs to other agents, per the brief; the quoted strings `dependency-cruiser read none of the TypeScript sources` and `src-not-test` appear unchanged in the test." },
+    { "name": "Differential", "result": "pass", "evidence": "`devenv shell -- assay check` at base and head: exit 1 at both, same result per check; of bats' 440 result lines only 191 differs, not ok at base and ok at head, the change requested. Results compared, not full logs, which hold timings and temporary paths." }
+  ]
+}
