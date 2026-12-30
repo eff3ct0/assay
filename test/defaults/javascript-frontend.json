@@ -64,6 +64,13 @@
       "requires": "lean/lakefile.*",
       "coverage": null
     },
+    "mutation": {
+      "exec": "assay builtin mutation typescript",
+      "fast": false,
+      "enable": false,
+      "requires": "frontend/package.json",
+      "coverage": null
+    },
     "osv-scanner-typescript": {
       "exec": "assay builtin osv-scanner frontend/pnpm-lock.yaml",
       "fast": false,

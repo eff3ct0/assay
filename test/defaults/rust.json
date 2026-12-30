@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "checks": {
+    "actionlint": {
+      "exec": "actionlint",
+      "fast": true,
+      "enable": true,
+      "requires": ".github/workflows/*",
+      "coverage": null
+    },
+    "agents-md": {
+      "exec": "assay builtin agents-md",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "ast-grep": {
+      "exec": "assay builtin ast-grep",
+      "fast": true,
+      "enable": true,
+      "requires": "sgconfig.yml",
+      "coverage": null
+    },
+    "commit-trailers": {
+      "exec": "assay builtin commit-trailers",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "cargo-deny": {
+      "exec": "cargo deny check --allow license-not-encountered licenses bans sources",
+      "fast": false,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "cargo-deny-advisories": {
+      "exec": "assay builtin cargo-deny-advisories",
+      "fast": false,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "cargo-fmt": {
+      "exec": "cargo fmt --all --check",
+      "fast": true,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "cargo-shear": {
+      "exec": "cargo shear",
+      "fast": true,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "cargo-test": {
+      "exec": "PROPTEST_RNG_SEED=$ASSAY_SEED assay-cargo-test \"$ASSAY_DIR/cargo-test\"",
+      "fast": false,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": "$ASSAY_DIR/cargo-test/lcov.info"
+    },
+    "clippy": {
+      "exec": "cargo clippy --workspace --all-targets -- -D warnings -F clippy::allow_attributes -F clippy::allow_attributes_without_reason -A clippy::too_many_arguments",
+      "fast": false,
+      "enable": true,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "mutation": {
+      "exec": "assay builtin mutation rust",
+      "fast": false,
+      "enable": false,
+      "requires": "Cargo.toml",
+      "coverage": null
+    },
+    "findings": {
+      "exec": "assay builtin findings",
+      "fast": false,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "gitleaks": {
+      "exec": "assay builtin gitleaks",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "oxfmt": {
+      "exec": "oxfmt --check --no-error-on-unmatched-pattern '**/*.{md,mdx,yml,yaml}'",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "preset": {
+      "exec": "assay builtin preset",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "suppressions": {
+      "exec": "assay builtin suppressions",
+      "fast": true,
+      "enable": true,
+      "requires": null,
+      "coverage": null
+    },
+    "tla": {
+      "exec": "assay builtin tla",
+      "fast": false,
+      "enable": false,
+      "requires": "tla/*.cfg",
+      "coverage": null
+    },
+    "lean": {
+      "exec": "assay builtin lean",
+      "fast": false,
+      "enable": false,
+      "requires": "lean/lakefile.*",
+      "coverage": null
+    }
+  },
+  "loosenings": [],
+  "coverage": {
+    "newCode": 80
+  },
+  "languages": ["rust"],
+  "rulePacks": {},
+  "findings": {
+    "duplication": {
+      "nodes_threshold": 64
+    },
+    "radarlint": [],
+    "rules": {
+      "python:S3776": false,
+      "scala:S3776": false
+    },
+    "smells": {
+      "boolean_logic": {
+        "enable": true,
+        "threshold": 4
+      },
+      "file_complexity": {
+        "enable": true,
+        "threshold": 50
+      },
+      "function_complexity": {
+        "enable": true,
+        "threshold": 18
+      },
+      "function_parameters": {
+        "enable": true,
+        "threshold": 6
+      },
+      "identical_code": {
+        "enable": true,
+        "threshold": 15
+      },
+      "nested_control_flow": {
+        "enable": true,
+        "threshold": 5
+      },
+      "return_statements": {
+        "enable": true,
+        "threshold": 6
+      },
+      "similar_code": {
+        "enable": true,
+        "threshold": 15
+      }
+    }
+  },
+  "presetDirectories": {}
+}

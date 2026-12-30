@@ -1,0 +1,12 @@
+# TypeScript's development dependencies, version 2: version 1's, and StrykerJS with its Vitest runner while the mutation
+# check is on. `assay preset` adds each one the project lacks with `pnpm add -D`, as pnpm takes it; one followed by
+# "when <check> is on" only while that check is on.
+typescript@7
+vitest
+@vitest/coverage-v8
+knip
+fast-check
+@types/node
+dependency-cruiser when dependency-cruiser is on
+@stryker-mutator/core when mutation is on
+@stryker-mutator/vitest-runner when mutation is on

@@ -45,6 +45,8 @@ usage: assay check [--fast] [--base <rev>] [<check>...]    run the repo's checks
        assay builtin tla
        assay builtin lean
        assay builtin osv-scanner [--base <rev>] <lockfile>...  the advisory comparison, shared by language checks
+       assay builtin cargo-deny-advisories [--base <rev>]  Rust's advisories on the change
+       assay builtin mutation [--base <rev>] <language>...  mutation testing on the change: rust, typescript
        assay findings [--base <rev>] [--sarif]             the analyzer's findings on the change
        assay measure                                       the tree's snapshot metrics, as JSON
        assay collect --db <file>                           collect the configured owners' metrics
@@ -1759,6 +1761,252 @@ builtin_osv_scanner() {
 	finish 1
 }
 
+# cargo-deny-advisories: cargo-deny's advisories on the crate versions the change adds or changes, the rule the
+# osv-scanner checks follow: an advisory on a crate version that Cargo.lock already held at the base fails nothing,
+# while licenses, bans and sources, the cargo-deny check's, hold on the whole tree. Runs from the repo root, where
+# Cargo.toml is. Without Cargo.lock at the base, every locked version is one the change adds.
+
+# Cargo.lock's packages, as "<name>\t<version>" lines.
+IFS= read -r -d '' cargo_lock_awk <<'AWK' || true
+/^\[\[package\]\][ \t]*$/ { inpkg = 1; name = ""; version = ""; next }
+/^\[/ { inpkg = 0; next }
+inpkg && match($0, /^name[ \t]*=[ \t]*"[^"]*"/) { name = $0; sub(/^name[ \t]*=[ \t]*"/, "", name); sub(/".*/, "", name) }
+inpkg && match($0, /^version[ \t]*=[ \t]*"[^"]*"/) { version = $0; sub(/^version[ \t]*=[ \t]*"/, "", version); sub(/".*/, "", version) }
+inpkg && name != "" && version != "" { print name "\t" version; inpkg = 0 }
+AWK
+
+# cargo-deny's JSON lines (--format json, on stderr), with $base the base's "<name>\t<version>" lines: for each
+# diagnostic at severity error, a line "advisory\t<text>" for an advisory on a crate version the base did not lock,
+# or "other\t<text>" for an error that carries no advisory.
+# shellcheck disable=SC2016 # jq's $variables, not the shell's
+cargo_deny_jq='
+($base | split("\n") | map(select(. != "")) | INDEX(.)) as $locked
+| inputs | fromjson? // empty
+| select(.type == "diagnostic" and .fields.severity == "error") | .fields
+| if .advisory then
+    .advisory as $a
+    | ([.notes[]? | select(startswith("Solution: ")) | ltrimstr("Solution: ")] | first) as $solution
+    | .graphs[]?.Krate | select($locked["\(.name)\t\(.version)"] == null)
+    | "advisory\tCargo.lock: \(.name) \(.version): \($a.id): \($a.title // "no title")\(if $solution then "; \($solution)" else "" end)"
+  else
+    "other\t\(.code // "error"): \(.message)"
+  end
+'
+builtin_cargo_deny_advisories() {
+	local base_arg_count log base found advisories others count kind rc=0
+	while [ $# -gt 0 ]; do
+		parse_base_arg "$@" || usage_error "cargo-deny-advisories: unexpected argument '$1'"
+		shift "$base_arg_count"
+	done
+	validate_base_option
+	find_repo
+	resolve_base
+	if ! command -v cargo-deny >/dev/null; then
+		echo "assay: cannot find cargo-deny on the PATH" >&2
+		finish 127
+	fi
+	tmp_file log
+	tmp_file base
+	kind=$(git cat-file -t "$base_sha:Cargo.lock" 2>/dev/null) || kind=
+	if [ "$kind" = blob ]; then
+		git cat-file blob "$base_sha:Cargo.lock" | LC_ALL=C awk "$cargo_lock_awk" >"$base" || die "cannot read the base's Cargo.lock"
+	fi
+	cargo-deny --format json check advisories </dev/null 2>"$log" || rc=$?
+	if [ "$rc" -eq 0 ]; then finish 0; fi
+	if [ "$rc" -ne 1 ]; then
+		cat -- "$log" >&2
+		die "cargo-deny failed (exit $rc)"
+	fi
+	found=$(jq -n -R -r --rawfile base "$base" "$cargo_deny_jq" "$log") || die "cannot read cargo-deny's report"
+	advisories=$(sed -n 's/^advisory\t//p' <<<"$found" | sort -u)
+	others=$(sed -n 's/^other\t//p' <<<"$found" | sort -u)
+	if [ -z "$advisories" ] && [ -z "$others" ]; then
+		if jq -n -R -e '[inputs | fromjson? // empty | select(.type == "diagnostic" and .fields.severity == "error")]
+			| length > 0' "$log" >/dev/null; then
+			finish 0
+		fi
+		cat -- "$log" >&2
+		die "cargo-deny failed (exit $rc) and reported no error"
+	fi
+	if [ -n "$others" ]; then
+		printf '%s\n' "$others"
+	fi
+	if [ -n "$advisories" ]; then
+		printf '%s\n' "$advisories"
+		count=$(wc -l <<<"$advisories")
+		if [ "$count" -eq 1 ]; then echo -n "1 advisory"; else echo -n "$count advisories"; fi
+		echo " on crate versions this change adds or changes: move each crate to a version that fixes it, or leave" \
+			"it out of the change; an advisory that does not apply goes in deny.toml's [advisories] ignore, with its" \
+			"reason."
+	fi
+	finish 1
+}
+
+# mutation: mutation testing on the change, each language named with its own command, against the base: Rust's
+# cargo-mutants over the change's diff (--in-diff), TypeScript's StrykerJS over the change's line ranges. It fails when
+# a mutant on new code survives; one that times out counts as caught, and one that does not build (cargo-mutants'
+# unviable, StrykerJS's compile and runtime errors) does not count. A language whose project is missing is skipped.
+# Each language's command stays apart, so that one whose tool has no diff mode filters its mutants by the change's
+# lines. Exceptions are the tools' own suppressions (#[mutants::skip], // Stryker disable), which the suppressions
+# check holds.
+mutation_languages=(rust typescript)
+mutation_diff=
+mutation_dir=
+builtin_mutation() {
+	local base_arg_count lang rc=0 lang_rc
+	local -a langs=()
+	while [ $# -gt 0 ]; do
+		if parse_base_arg "$@"; then
+			shift "$base_arg_count"
+			continue
+		fi
+		case $1 in
+		-*) usage_error "mutation: unknown option '$1'" ;;
+		rust | typescript) langs+=("$1") ;;
+		*) usage_error "mutation: no language '$1'; it takes ${mutation_languages[*]}" ;;
+		esac
+		shift
+	done
+	validate_base_option
+	[ ${#langs[@]} -gt 0 ] || usage_error "mutation needs the languages to mutate: ${mutation_languages[*]}"
+	load_config
+	find_repo
+	resolve_base
+	tmp_file mutation_diff
+	change_diff "$base_sha" >"$mutation_diff"
+	mutation_dir=$gitdir/assay/mutation
+	rm -rf -- "${mutation_dir:?}"
+	mkdir -p -- "$mutation_dir" || die "cannot create $mutation_dir"
+	for lang in "${langs[@]}"; do
+		cd -- "$root" || die "cannot go back to the repo root"
+		lang_rc=0
+		"mutation_$lang" || lang_rc=$?
+		# A missing tool decides the exit code, as for any built-in check.
+		if [ "$lang_rc" -ne 0 ] && [ "$rc" -ne 127 ]; then rc=$lang_rc; fi
+	done
+	finish "$rc"
+}
+
+# mutation_rust: cargo-mutants over the whole workspace (it follows default-members otherwise), only the mutants that
+# overlap the change's diff, its output under assay's directory. Returns 1 when a mutant on new code is missed, 127
+# when cargo-mutants is missing.
+mutation_rust() {
+	local out=$mutation_dir/rust log rc=0 outcomes summary
+	if ! sees_file Cargo.toml; then
+		echo "rust: skipped (no Cargo.toml)"
+		return 0
+	fi
+	if ! command -v cargo-mutants >/dev/null; then
+		echo "rust: cannot find cargo-mutants on the PATH: the mutation check brings it once it is on"
+		return 127
+	fi
+	mkdir -p -- "$out" || die "cannot create $out"
+	log=$out/cargo-mutants.log
+	echo "\$ cargo mutants --workspace --in-diff <the change's diff> --output $out"
+	# Called as cargo calls it: its first argument is the subcommand's name.
+	PATH=$caller_path cargo-mutants mutants --workspace --no-shuffle --colors never --in-diff "$mutation_diff" \
+		--output "$out" </dev/null >"$log" 2>&1 || rc=$?
+	cat -- "$log"
+	outcomes=$out/mutants.out/outcomes.json
+	if [ "$rc" -eq 4 ]; then
+		echo "rust: the tests fail before any mutant is applied: make them pass first"
+		return 1
+	fi
+	if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$rc" -ne 3 ]; then
+		echo "rust: cargo-mutants failed (exit $rc)"
+		return 1
+	fi
+	if [ ! -f "$outcomes" ]; then
+		echo "rust: no mutant on new code"
+		return 0
+	fi
+	summary=$(jq -r '
+		[.outcomes[] | select(.scenario | type == "object")] as $m
+		| ($m | map(select(.summary == "MissedMutant") | "rust: survived: \(.scenario.Mutant.name)"))[],
+		  "rust: \($m | length) mutants on new code: \(.caught) caught, \(.timeout) timed out (caught), \(.unviable)"
+		  + " unviable (not counted), \(.missed) survived"' "$outcomes") || die "cannot read $outcomes"
+	printf '%s\n' "$summary"
+	if jq -e '.missed > 0' "$outcomes" >/dev/null; then return 1; fi
+}
+
+# ts_mutable <path>: a JavaScript or TypeScript source that StrykerJS mutates: not a test, a declaration file or a
+# configuration file, nor under node_modules.
+ts_mutable() {
+	local name=${1##*/}
+	[[ $name == *.@(js|jsx|mjs|cjs|ts|tsx|mts|cts) ]] || return 1
+	[[ $name != @(*.d.@(ts|mts|cts)|*.test.*|*.spec.*|*.config.*|vitest.setup.*) ]] || return 1
+	[[ /$1 != */@(node_modules|test|tests|__tests__)/* ]]
+}
+
+# mutation_typescript: StrykerJS from the project's directory, with the Vitest runner, over the line ranges the change
+# adds to the project's sources, its configuration and its reports under assay's directory, so that the run writes
+# nothing into the project. Returns 1 when a mutant on new code survives (Survived, or NoCoverage: no test runs it), 127
+# when StrykerJS is missing.
+mutation_typescript() {
+	local out=$mutation_dir/typescript path first last rel rc=0 summary list ignored i
+	local -a mutate=() ranges=()
+	preset_here typescript
+	if ! sees_file "${here}package.json"; then
+		echo "typescript: skipped (no ${here}package.json)"
+		return 0
+	fi
+	tmp_file list
+	new_code "$mutation_diff" >"$list"
+	mapfile -d '' -t ranges <"$list"
+	for ((i = 0; i + 2 < ${#ranges[@]}; i += 3)); do
+		path=${ranges[i]} first=${ranges[i + 1]} last=${ranges[i + 2]}
+		[[ $path == "$here"* ]] || continue
+		rel=${path#"$here"}
+		if ts_mutable "$rel"; then mutate+=("$rel:$first-$last"); fi
+	done
+	if [ ${#mutate[@]} -eq 0 ]; then
+		echo "typescript: no mutant on new code"
+		return 0
+	fi
+	if ! PATH=$caller_path command -v stryker >/dev/null; then
+		echo "typescript: stryker is not on the PATH: assay preset typescript adds @stryker-mutator/core and" \
+			"@stryker-mutator/vitest-runner to the project's development dependencies while the mutation check is on," \
+			"which pnpm install puts in node_modules"
+		return 127
+	fi
+	mkdir -p -- "$out" || die "cannot create $out"
+	# StrykerJS copies the project into a sandbox, reading no .gitignore: what git ignores (.devenv/, build output)
+	# stays out, each path anchored and escaped as a gitignore pattern. node_modules is linked into the sandbox anyway.
+	tmp_file ignored
+	git -C "$root/$here" ls-files -z --others --ignored --exclude-standard --directory >"$ignored" || die "cannot list what git ignores"
+	jq -n --arg out "$out" --rawfile ignored "$ignored" --args '{
+		testRunner: "vitest",
+		plugins: ["@stryker-mutator/vitest-runner"],
+		reporters: ["json", "clear-text"],
+		jsonReporter: {fileName: "\($out)/mutation.json"},
+		tempDirName: "\($out)/tmp",
+		cleanTempDir: "always",
+		incremental: false,
+		ignorePatterns: [$ignored | split("\u0000")[] | select(. != "") | "/" + gsub("(?<c>[\\\\*?\\[\\]!#])"; "\\\(.c)")],
+		mutate: $ARGS.positional
+	}' "${mutate[@]}" >"$out/stryker.config.json" || die "cannot write $out/stryker.config.json"
+	echo "\$ stryker run $out/stryker.config.json (mutate: ${mutate[*]})"
+	(cd -- "$root/$here" && PATH=$caller_path stryker run "$out/stryker.config.json" </dev/null) 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ] || [ ! -f "$out/mutation.json" ]; then
+		echo "typescript: StrykerJS failed (exit $rc)"
+		return 1
+	fi
+	summary=$(jq -r --arg here "$here" '
+		[.files | to_entries[] | .key as $f | .value.mutants[] | . + {file: $f}] as $m
+		| def count($s): [$m[] | select(.status | IN($s[]))] | length;
+		($m[] | select(.status == "Survived" or .status == "NoCoverage")
+		  | "typescript: survived: \($here)\(.file):\(.location.start.line):\(.location.start.column): \(.mutatorName)"
+		    + " (\(.status))\(if .replacement then ": \(.replacement | split("\n") | first)" else "" end)"),
+		"typescript: \($m | length) mutants on new code: \(count(["Killed"])) caught, \(count(["Timeout"])) timed out"
+		+ " (caught), \(count(["CompileError", "RuntimeError"])) unviable (not counted), \(count(["Ignored"])) ignored,"
+		+ " \(count(["Survived", "NoCoverage"])) survived"' "$out/mutation.json") || die "cannot read $out/mutation.json"
+	printf '%s\n' "$summary"
+	if jq -e '[.files[].mutants[] | select(.status == "Survived" or .status == "NoCoverage")] | length > 0' \
+		"$out/mutation.json" >/dev/null; then
+		return 1
+	fi
+}
+
 # Presets: the configuration files a language's default checks need in a repo. assay holds every version of each
 # language's preset, under preset/<language>/<version>/ (the files at the paths they take in the repo); its highest
 # version is the one the repo pins. `assay preset` writes it into the repo, which owns the files from then on, and
@@ -1814,7 +2062,8 @@ preset_here() {
 
 # preset_applies <language>: whether the language's preset applies to the repo (the current directory, its root),
 # with applies_why set to what makes it apply. bash's applies once the repo tracks a shell script; python's once
-# pyproject.toml is at the root; scala's once build.sbt is; typescript's once package.json is in its directory.
+# pyproject.toml is at the root; rust's once Cargo.toml is; scala's once build.sbt is; typescript's once package.json
+# is in its directory.
 applies_why=
 preset_applies() {
 	case $1 in
@@ -1822,6 +2071,10 @@ preset_applies() {
 	python)
 		sees_file pyproject.toml || return 1
 		applies_why="the repo has pyproject.toml"
+		;;
+	rust)
+		sees_file Cargo.toml || return 1
+		applies_why="the repo has Cargo.toml"
 		;;
 	scala)
 		sees_file build.sbt || return 1
@@ -1979,6 +2232,10 @@ preset_reads() {
 		reads=(.coveragerc)
 		section_reads=(setup.cfg 'coverage:*' tox.ini 'coverage:*' pyproject.toml tool.coverage)
 		;;
+	# cargo-deny reads the first of these in a directory; cargo reads .cargo/config in place of .cargo/config.toml when
+	# both exist.
+	rust/deny.toml) reads=(deny.toml .deny.toml .cargo/deny.toml) ;;
+	rust/.cargo/config.toml) reads=(.cargo/config .cargo/config.toml) ;;
 	# oxlint, oxfmt and Vitest each read the first of their files that exists; Vitest reads vite.config.* when there is
 	# no vitest.config.*, so a Vite project's configuration keeps its plugins.
 	typescript/.oxlintrc.json) reads=(.oxlintrc.json .oxlintrc.jsonc oxlint.config.ts oxlint.config.mts) ;;
@@ -3592,6 +3849,8 @@ cmd_builtin() {
 	commit-trailers) builtin_commit_trailers "$@" ;;
 	gitleaks) builtin_gitleaks "$@" ;;
 	osv-scanner) builtin_osv_scanner "$@" ;;
+	cargo-deny-advisories) builtin_cargo_deny_advisories "$@" ;;
+	mutation) builtin_mutation "$@" ;;
 	preset) builtin_preset "$@" ;;
 	suppressions) builtin_suppressions "$@" ;;
 	findings) builtin_findings "$@" ;;

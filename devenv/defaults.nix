@@ -6,7 +6,7 @@
 # the repo turns it on. test/defaults/*.json hold the configuration these give, which nix/checks.nix compares with the
 # module's and the bats suite runs. The built-in checks, which every repo runs, and the opt-in ones, off until a repo
 # turns them on, are here; each language's, on when the repo enables the language, in languages/ (TypeScript's with
-# languages.javascript.enable).
+# languages.javascript.enable), the mutation check, which Rust and TypeScript share, among them.
 args@{
   config,
   lib,
@@ -117,8 +117,10 @@ in
     packages = [ pkgs.tlaplus18 ];
   };
 }
+// import ./languages/mutation.nix args
 // import ./languages/nix.nix args
 // import ./languages/bash.nix args
 // import ./languages/python.nix args
 // import ./languages/scala.nix args
 // import ./languages/typescript.nix args
+// import ./languages/rust.nix args

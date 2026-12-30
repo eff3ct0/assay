@@ -78,6 +78,11 @@ A test that checks a property on generated inputs and shrinks a failure to a min
 **Counterexample**:
 An input or a sequence of steps for which a property fails.
 
+**Mutant**:
+The code with one small change, such as an operator swapped or a return value replaced. A test catches it when it
+fails on it; a mutant no test catches survives. The `mutation` check fails on a surviving mutant on new code.
+_Avoid_: mutation score (the check has no threshold)
+
 **Model**:
 A TLA+ specification of how a system behaves, which TLC checks exhaustively within bounds.
 

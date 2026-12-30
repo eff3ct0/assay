@@ -63,8 +63,35 @@ untimed() { sed -E 's/ [0-9]+\.[0-9]{2}s/ Ns/g' <<<"$output"; }
 	run --separate-stderr "$assay" check --list
 	[ "$status" -eq 0 ]
 	[ "$output" = "$(printf '%s\n' 'actionlint (fast)' 'agents-md (fast)' 'ast-grep (fast)' 'commit-trailers (fast)' \
-		'dependency-cruiser (fast, off)' findings 'gitleaks (fast)' 'knip (fast)' 'lean (off)' osv-scanner-typescript \
-		'oxfmt (fast)' 'oxlint (fast)' oxlint-type-aware 'preset (fast)' 'suppressions (fast)' 'tla (off)' vitest)" ]
+		'dependency-cruiser (fast, off)' findings 'gitleaks (fast)' 'knip (fast)' 'lean (off)' 'mutation (off)' \
+		osv-scanner-typescript 'oxfmt (fast)' 'oxlint (fast)' oxlint-type-aware 'preset (fast)' 'suppressions (fast)' \
+		'tla (off)' vitest)" ]
+}
+
+@test "with Rust on, --list adds Rust's checks: cargo-fmt and cargo-shear fast, four full, mutation off" {
+	local_repo
+	builtin_checks rust
+	run --separate-stderr "$assay" check --list
+	[ "$status" -eq 0 ]
+	[ "$output" = "$(printf '%s\n' 'actionlint (fast)' 'agents-md (fast)' 'ast-grep (fast)' cargo-deny \
+		cargo-deny-advisories 'cargo-fmt (fast)' 'cargo-shear (fast)' cargo-test clippy 'commit-trailers (fast)' findings \
+		'gitleaks (fast)' 'lean (off)' 'mutation (off)' 'oxfmt (fast)' 'preset (fast)' 'suppressions (fast)' 'tla (off)')" ]
+}
+
+@test "without Cargo.toml at the root, Rust's checks are skipped and listed; mutation stays off" {
+	local_repo
+	builtin_checks rust
+	local n
+	run --separate-stderr "$assay" check --base HEAD cargo-deny cargo-deny-advisories cargo-fmt cargo-shear cargo-test clippy
+	echo "$output"
+	[ "$status" -eq 0 ]
+	for n in cargo-deny cargo-deny-advisories cargo-fmt cargo-shear cargo-test clippy; do
+		[[ $output == *$'\n'"  skipped: $n (no Cargo.toml)"$'\n'* ]]
+	done
+	[ "${lines[-1]%% in *}" = "6 checks passed (6 skipped)" ]
+	run --separate-stderr "$assay" check --base HEAD mutation
+	[ "$status" -eq 2 ]
+	[ "$stderr" = "assay: check 'mutation' is off in this repo" ]
 }
 
 @test "without package.json in languages.javascript.directory, TypeScript's checks are skipped and listed" {
