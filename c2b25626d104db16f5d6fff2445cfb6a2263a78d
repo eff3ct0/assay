@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "base": "32f20fe",
+  "head": "c2b25626d104db16f5d6fff2445cfb6a2263a78d",
+  "recheck": false,
+  "author": { "vendor": "unknown", "model": "unknown" },
+  "critic": { "vendor": "anthropic", "model": "claude-opus-5-5" },
+  "checks": [
+    { "name": "Done", "result": "pass", "evidence": "Only check.yml changes: devenv pinned to github:NixOS/nixpkgs/6c59ec34…#devenv = /nix/store/qb4n9va1…-devenv-2.5.0. nix path-info --store https://cache.nixos.org gives exit 0, and the whole closure (92 paths) is cached. CI run 52795152629 on c2b2562: install step succeeded in 27s with no build. actionlint: 0 errors. Full devenv shell -- assay check --base 32f20fe at head: exit 1 in 996.52s, only bats failing, with tests 183,185,186,187,189 (#70) and 191 (#66). #68 assigned. PR #69 has a single commit and names #66/#70/#71. #70 and #71 are labelled ready-for-agent, have no assignee, name main 32f20fe as failing and link #69 and #67. #70's preset-2 claim matches #67's d0ba42c (import * as fc) and npm's fast-check 5.0.1 exports." },
+    { "name": "Resume", "result": "pass", "evidence": "One commit with a clear message. The workflow comment gives the why and the pin-moving command. The PR body records the 2.4.0 hang runs and the deferred devenv.lock update. No task document needed." },
+    { "name": "Verbatim", "result": "not applicable", "evidence": "The brief says there were no briefs to other agents, and the request asks for no verbatim text in the result." },
+    { "name": "Differential", "result": "pass", "evidence": "Throwaway repos base1 and base2 at 32f20fe, head at c2b2562. assay check --fast --base 32f20fe: rc 0/0/0, stdout and stderr identical. assay check --base 32f20fe findings actionlint commit-trailers gitleaks suppressions: rc 0/0/0, identical. These are the only checks that read the changed file or the change. The full assay check at base was not rerun: it takes over 15 min (996s at head), and its extra checks bats and nix-flake-check do not read .github/workflows/check.yml (git grep). Command: GIT_CONFIG_GLOBAL=/dev/null devenv shell -- assay check --base 32f20fe." }
+  ]
+}
